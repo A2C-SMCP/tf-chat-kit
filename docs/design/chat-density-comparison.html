@@ -1,0 +1,718 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Chat Kit · 纵向空间对比</title>
+    <link rel="icon" href="data:," />
+    <style>
+      :root {
+        font-family:
+          -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei",
+          sans-serif;
+        color: #293c35;
+        background: #f3f5f3;
+        font-size: 14px;
+        --green: #236653;
+        --line: #e6eae7;
+        --muted: #78847e;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+      }
+      button,
+      input,
+      textarea,
+      select {
+        font: inherit;
+      }
+      button,
+      select {
+        cursor: pointer;
+      }
+      button {
+        color: inherit;
+        background: white;
+        border: 1px solid #d9e1dc;
+        border-radius: 7px;
+        padding: 6px 10px;
+      }
+      button:hover {
+        border-color: var(--green);
+      }
+      :focus-visible {
+        outline: 2px solid var(--green);
+        outline-offset: 3px;
+      }
+      .wrap {
+        max-width: 1560px;
+        margin: auto;
+        padding: 0 32px;
+      }
+      header {
+        padding: 36px 0 22px;
+      }
+      .eyebrow {
+        color: var(--green);
+        font-size: 12px;
+        font-weight: 700;
+        letter-spacing: 2px;
+      }
+      h1 {
+        font-size: 30px;
+        letter-spacing: -1px;
+        margin: 10px 0;
+      }
+      .intro {
+        color: #67766e;
+        line-height: 1.8;
+        margin: 0;
+        max-width: 900px;
+      }
+      .controls {
+        position: sticky;
+        top: 0;
+        z-index: 5;
+        background: #f3f5f3f5;
+        backdrop-filter: blur(12px);
+        border-block: 1px solid #dfe6e0;
+        padding: 13px 0;
+      }
+      .controls .wrap {
+        display: flex;
+        align-items: center;
+        gap: 20px;
+        flex-wrap: wrap;
+      }
+      .toggle {
+        display: flex;
+        gap: 4px;
+        background: #e6ebe6;
+        border-radius: 9px;
+        padding: 3px;
+      }
+      .toggle button {
+        border: 0;
+        background: transparent;
+      }
+      .toggle button[aria-pressed="true"] {
+        background: white;
+        color: var(--green);
+        box-shadow: 0 1px 4px #0001;
+      }
+      .controls label {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+      }
+      input {
+        accent-color: var(--green);
+      }
+      .legend {
+        color: var(--muted);
+        font-size: 12px;
+        margin-left: auto;
+      }
+      main {
+        padding-bottom: 50px;
+      }
+      section {
+        margin-top: 34px;
+        scroll-margin-top: 90px;
+      }
+      .section-head {
+        display: flex;
+        gap: 15px;
+        align-items: baseline;
+        margin-bottom: 14px;
+      }
+      h2 {
+        font-size: 19px;
+        margin: 0;
+      }
+      .section-head p {
+        color: var(--muted);
+        margin: 0;
+        line-height: 1.7;
+      }
+      .pair {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+        gap: 20px;
+        align-items: start;
+      }
+      .panel {
+        background: white;
+        border: 1px solid #dce3dd;
+        border-radius: 12px;
+        overflow: hidden;
+        min-width: 0;
+      }
+      .panel.proposed {
+        border-color: #b2cabc;
+      }
+      .panel-head {
+        padding: 12px 16px;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        border-bottom: 1px solid var(--line);
+        font-size: 12px;
+        background: #fafbf9;
+      }
+      .proposed .panel-head {
+        background: #edf4ee;
+      }
+      .panel-head strong {
+        font-size: 14px;
+      }
+      .badge {
+        padding: 3px 7px;
+        border-radius: 4px;
+        background: #e6eae6;
+        font-size: 11px;
+      }
+      .proposed .badge {
+        background: #d8eadd;
+        color: #2d6249;
+      }
+      .measurement {
+        margin-left: auto;
+        color: #65766b;
+        font-variant-numeric: tabular-nums;
+      }
+      .stage {
+        padding: 18px;
+        overflow: auto;
+      }
+      .sample {
+        width: 100%;
+        margin: auto;
+      }
+      body.narrow .sample {
+        max-width: 360px;
+      }
+      .footnote {
+        margin: 10px 2px 0;
+        color: #6f7b73;
+        font-size: 12px;
+        line-height: 1.7;
+      }
+      .chat {
+        border: 1px solid var(--line);
+        border-radius: 9px;
+        overflow: hidden;
+        background: #fff;
+      }
+      .chat-header {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 10px 12px;
+        border-bottom: 1px solid var(--line);
+        min-height: 48px;
+      }
+      .chat-header strong {
+        flex: 1;
+      }
+      .icon {
+        border: 0;
+        padding: 3px 6px;
+        background: transparent;
+        font-size: 18px;
+      }
+      .selector {
+        display: flex;
+        justify-content: flex-end;
+        gap: 10px;
+        align-items: center;
+        padding: 6px 12px;
+        color: #8d9690;
+        font-size: 12px;
+      }
+      .segments {
+        display: inline-flex;
+        padding: 2px;
+        border-radius: 6px;
+        background: #f4f5f4;
+        color: #66776c;
+        white-space: nowrap;
+      }
+      .segments span {
+        padding: 2px 7px;
+      }
+      .segments .active {
+        color: #293c35;
+        background: #fff;
+        border-radius: 4px;
+        box-shadow: 0 1px 3px #0001;
+      }
+      .run {
+        font-size: 12px;
+        padding: 4px 12px;
+        color: #6a7c71;
+      }
+      .running-only {
+        display: none;
+      }
+      body.running .running-only {
+        display: block;
+      }
+      body.running .chat-header .running-only {
+        display: inline;
+      }
+      .timeline {
+        padding: 8px 12px;
+        display: grid;
+        gap: 8px;
+      }
+      .message {
+        border-left: 3px solid #8ca497;
+        background: #fafafa;
+        border-radius: 8px;
+        padding: 10px 16px;
+        overflow-wrap: anywhere;
+      }
+      .time {
+        color: #8b938e;
+        font-size: 12px;
+        white-space: nowrap;
+        line-height: 20px;
+      }
+      .before .message > .time {
+        display: block;
+        margin-bottom: 4px;
+      }
+      .copy {
+        line-height: 22px;
+        min-width: 0;
+      }
+      .copy p {
+        margin: 0 0 8px;
+      }
+      .after .copy > :last-child {
+        margin-bottom: 0;
+      }
+      .message-line {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        gap: 12px;
+        align-items: start;
+      }
+      .meta {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .detail-btn {
+        border: 0;
+        background: transparent;
+        padding: 0 3px;
+        width: 22px;
+        height: 22px;
+        font-size: 15px;
+        color: var(--green);
+      }
+      .tool {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        min-height: 42px;
+        padding: 4px 12px;
+        border: 1px solid #eceeed;
+        border-radius: 8px;
+        background: #fafafa;
+      }
+      .dot {
+        color: var(--green);
+      }
+      .tool-name {
+        flex: 1;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .status {
+        font-size: 12px;
+        padding: 3px 7px;
+        border-radius: 4px;
+        color: #429b21;
+        background: #f4fce9;
+        white-space: nowrap;
+      }
+      .blue {
+        color: #287dd5;
+        background: #e9f4ff;
+      }
+      .composer {
+        padding: 12px;
+        border-top: 1px solid var(--line);
+      }
+      .compose-line {
+        display: flex;
+        gap: 8px;
+        align-items: flex-end;
+      }
+      textarea {
+        width: 100%;
+        flex: 1;
+        min-width: 0;
+        height: 54px;
+        padding: 8px 10px;
+        resize: vertical;
+        border: 1px solid #d8e1db;
+        border-radius: 7px;
+        color: inherit;
+        background: #fff;
+        line-height: 20px;
+      }
+      textarea::placeholder {
+        color: #acb4af;
+      }
+      .send {
+        background: var(--green);
+        color: white;
+        border-color: var(--green);
+        white-space: nowrap;
+      }
+      .hint {
+        display: block;
+        font-size: 12px;
+        color: #929b95;
+        line-height: 20px;
+      }
+      .user {
+        margin-left: 18%;
+        background: #f0f6f1;
+        border: 0;
+      }
+      .before .author {
+        display: block;
+        color: #8b938e;
+        font-size: 12px;
+        line-height: 20px;
+      }
+      .after .author {
+        font-size: 12px;
+        color: #64786b;
+        margin-right: 8px;
+      }
+      .card {
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        overflow: hidden;
+      }
+      .card-title {
+        padding: 10px 12px;
+        border-bottom: 1px solid var(--line);
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        flex-wrap: wrap;
+      }
+      .card-title strong {
+        flex: 1;
+        min-width: 0;
+        overflow-wrap: anywhere;
+      }
+      .card-body {
+        padding: 12px;
+        line-height: 22px;
+      }
+      .card-body > * + * {
+        margin-top: 8px;
+      }
+      .tabs {
+        font-size: 12px;
+        color: var(--green);
+        border-bottom: 1px solid var(--line);
+        padding-bottom: 8px;
+        display: flex;
+        gap: 18px;
+      }
+      pre {
+        margin: 0;
+        padding: 10px;
+        background: #f5f6f5;
+        border-radius: 5px;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+        font-size: 12px;
+      }
+      .history {
+        display: grid;
+        gap: 8px;
+        line-height: 22px;
+      }
+      .subtle {
+        color: #7a887f;
+        font-size: 12px;
+      }
+      .history-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+      .answer {
+        color: #5c6e62;
+      }
+      .error {
+        border: 1px solid #ffccc7;
+        background: #fff2f0;
+        padding: 12px;
+        border-radius: 8px;
+        line-height: 22px;
+      }
+      .error-head {
+        display: flex;
+        gap: 10px;
+        align-items: baseline;
+        justify-content: space-between;
+      }
+      .error p {
+        margin: 8px 0;
+      }
+      body.highlight .before .time,
+      body.highlight .before .author,
+      body.highlight .before .hint,
+      body.highlight .before .selector,
+      body.highlight .before .run,
+      body.highlight .before .history .subtle {
+        background: #fff0cf;
+        outline: 1px dashed #d4ab5e;
+        border-radius: 3px;
+      }
+      body.narrow .after .message-line .time,
+      body.narrow .after .tool .time {
+        display: none;
+      }
+      body.narrow .chat-header {
+        flex-wrap: wrap;
+      }
+      body.narrow .chat-header .segments span {
+        padding: 2px 5px;
+      }
+      body.narrow .after .tool {
+        gap: 6px;
+      }
+      dialog {
+        border: 1px solid #dce3dd;
+        border-radius: 12px;
+        width: min(440px, 90vw);
+        padding: 24px;
+        color: inherit;
+      }
+      dialog::backdrop {
+        background: #102d2240;
+      }
+      dialog p {
+        line-height: 1.8;
+      }
+      dialog button {
+        float: right;
+      }
+      .sr-only {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        padding: 0;
+        margin: -1px;
+        overflow: hidden;
+        clip: rect(0, 0, 0, 0);
+        white-space: nowrap;
+        border: 0;
+      }
+      @media (max-width: 900px) {
+        .wrap {
+          padding-inline: 16px;
+        }
+        .pair {
+          grid-template-columns: 1fr;
+        }
+        .section-head {
+          display: block;
+        }
+        .section-head p {
+          margin-top: 6px;
+        }
+        .legend {
+          margin-left: 0;
+        }
+        h1 {
+          font-size: 25px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <header class="wrap">
+      <div class="eyebrow">CHAT KIT / DESIGN PREVIEW</div>
+      <h1>把空间留给对话</h1>
+      <p class="intro">
+        左侧按截图与当前代码复刻布局（时间统一为短格式以便比较），右侧为建议压缩方案。保留正文大小、行距和关键操作，收拢时间、状态与辅助提示。示例数据仅用于样式评审，尚未修改公共组件。
+      </p>
+    </header>
+    <div class="controls">
+      <div class="wrap">
+        <div class="toggle" aria-label="预览宽度">
+          <button type="button" data-width="wide" aria-pressed="true">
+            桌面</button
+          ><button type="button" data-width="narrow" aria-pressed="false">
+            窄屏 · 360px
+          </button>
+        </div>
+        <label><input type="checkbox" id="highlight" />标出当前辅助信息</label>
+        <label><input type="checkbox" id="running" />显示运行中状态</label>
+        <span class="legend"
+          >高度为本页原型实测 · 非生产组件性能或尺寸报告</span
+        >
+      </div>
+    </div>
+    <main class="wrap" id="examples"></main>
+    <dialog id="detail">
+      <h2>消息信息</h2>
+      <p>创建时间：2026-12-03 13:26:38 UTC+8<br />来源：助手中间消息</p>
+      <p class="subtle">
+        窄屏隐藏常驻时间，通过详情按钮仍可查看。按钮始终可见并可用键盘操作。
+      </p>
+      <form method="dialog"><button>关闭</button></form>
+    </dialog>
+    <script>
+      const time =
+        '<time class="time" datetime="2026-12-03T13:26:38+08:00" title="2026-12-03 13:26:38 UTC+8">13:26:38</time>';
+      const detailButton =
+        '<button class="detail-btn" type="button" data-detail aria-label="查看消息详情和完整时间" title="查看消息详情和完整时间">▤</button>';
+      const segments =
+        '<span class="segments"><span>自动</span><span>双栏</span><span class="active">弹窗</span></span>';
+      function intermediate(after, text) {
+        const copy = `<div class="copy"><p>${text}</p></div>`;
+        return `<div class="message">${after ? `<div class="message-line">${copy}<span class="meta">${time}${detailButton}</span></div>` : `${time}${copy}`}</div>`;
+      }
+      function tool(name) {
+        return `<div class="tool"><span class="dot">●</span><span class="tool-name" title="${name}">Tool · ${name}</span><span class="status">success</span>${time}</div>`;
+      }
+      let composerId = 0;
+      function composer(after) {
+        const hintId = `composer-hint-${++composerId}`;
+        return `<div class="composer"><div class="compose-line"><textarea aria-label="${after ? "压缩后" : "当前"}输入框" placeholder="写下你的问题…" aria-describedby="${hintId}"></textarea><button type="button" title="添加附件（样式预览）" aria-label="添加附件（样式预览）">＋</button><button type="button" class="send" title="Enter 发送 · Shift+Enter 换行（样式预览）">发送</button></div><span id="${hintId}" class="${after ? "sr-only" : "hint"}">Enter 发送 · Shift+Enter 换行</span></div>`;
+      }
+      function conversation(after) {
+        return `<div class="chat"><div class="chat-header"><strong>店铺经营分析</strong>${after ? `<span class="running-only subtle" role="status">● 运行中</span>${segments}` : ""}<button class="icon" type="button" aria-label="新建对话（样式预览）">＋</button><button class="icon" type="button" aria-label="会话列表（样式预览）">☷</button></div>${after ? "" : `<div class="run running-only" role="status">正在处理…</div><div class="selector">详情显示 ${segments}</div>`}<div class="timeline">${intermediate(after, "接下来查看货品结构、市场大盘和核心单品流量结构。")}${tool("dmp_get_shop_overview")}${tool("sycm_get_market_category_overview")}${intermediate(after, "tool_calls=[eshop-local__sycm_list_market_categories, eshop-local__sycm_get_shop_product_ranking]")}${tool("sycm_list_market_categories")}${tool("sycm_get_shop_product_ranking")}${intermediate(after, "数据已收集完成，接下来整理关键发现和行动建议。")}</div>${composer(after)}</div>`;
+      }
+      function message(after) {
+        return `<div class="message user">${after ? `<div class="message-line"><div class="copy"><p>请帮我整理本周的经营重点。</p></div>${time}</div>` : `<span class="author">user · 13:26:38</span><div class="copy"><p>请帮我整理本周的经营重点。</p></div>`}</div><div style="height:8px"></div><div class="message">${after ? `<div class="message-line"><div class="copy"><p>本周优先关注三个方向：流量来源、核心单品和复购表现。</p><p>先看整体变化，再判断哪些单品需要调整投放。</p></div>${time}</div>` : `<span class="author">assistant · 13:26:38</span><div class="copy"><p>本周优先关注三个方向：流量来源、核心单品和复购表现。</p><p>先看整体变化，再判断哪些单品需要调整投放。</p></div>`}</div>`;
+      }
+      function toolDetail(after) {
+        return `<div class="card"><div class="card-title"><strong>sycm_get_shop_product_ranking</strong>${after ? time : ""}<span class="status">success</span></div><div class="card-body"><div class="tabs"><span>running · 13:26:35</span><span>success · 13:26:38</span></div><div>核心单品排名已获取</div><pre>{ "商品数": 20, "统计周期": "近 7 天" }</pre>${after ? "" : time}</div></div>`;
+      }
+      function history(after) {
+        return `<div class="history">${after ? '<div class="history-head"><strong>问询记录</strong><span class="subtle">提问 · 已回答</span></div>' : '<strong>问询记录</strong><span class="subtle">提问 · 已回答</span>'}<div>本次分析优先关注哪些场景？</div><div class="answer">店铺整体表现与核心单品</div>${after ? '<div class="subtle">项目负责人 · <time title="2026-12-03 13:26:38 UTC+8">13:26:38 回答</time></div>' : '<div class="subtle">回答者：项目负责人</div><div class="subtle">回答时间：2026-12-03 13:26:38 UTC+8</div>'}</div>`;
+      }
+      function failure(after) {
+        return `<div class="error">${after ? `<div class="error-head"><strong>ⓘ 本次发送失败</strong>${time}</div><div class="subtle">实时消息</div>` : `<strong>ⓘ 本次发送失败</strong><div class="time">13:26:38 · 实时消息</div>`}<p>网络连接中断，请恢复连接后重试。</p><div class="subtle">原始消息</div><p>请帮我整理本周的经营重点。</p><button type="button" title="恢复草稿（样式预览）">恢复到输入框</button></div>`;
+      }
+      const scenes = [
+        [
+          "01",
+          "连续对话 · 整体效果",
+          "先看完整页面，再看下面的局部对比。",
+          conversation,
+          "压缩：中间消息时间并行、显示选项并入顶栏、快捷键提示移入发送按钮。工具调用行和正文行距保持一致。",
+        ],
+        [
+          "02",
+          "中间消息",
+          "时间与首行正文对齐，详情按钮拥有独立位置。",
+          (a) =>
+            intermediate(a, "接下来查看货品结构、市场大盘和核心单品流量结构。"),
+          "窄屏优先给正文让出宽度，时间通过右侧详情查看；长文本正常换行。",
+        ],
+        [
+          "03",
+          "普通消息与段落",
+          "常规单人对话去掉重复角色头，取消末段底部余白。",
+          message,
+          "此处仅演示单人对话。多参与者或自定义作者仍需要保留姓名；窄气泡中时间是否常驻可再评审。",
+        ],
+        [
+          "04",
+          "工具详情",
+          "把创建时间并入标题，不再放在内容末尾。",
+          toolDetail,
+          "状态切换时间保留在标签栏，和事件创建时间含义不同，不合并删除。窄屏标题可自然换行。",
+        ],
+        [
+          "05",
+          "输入区",
+          "正文输入高度保持相同，去掉固定的说明行。",
+          composer,
+          "鼠标悬停发送按钮可查看快捷键；说明仍与输入框关联。此页不执行发送与上传。",
+        ],
+        [
+          "06",
+          "交互历史",
+          "合并标题与状态、回答人与时间。",
+          history,
+          "问题与回答仍分行，保留阅读顺序；完整日期通过时间提示查看。",
+        ],
+        [
+          "07",
+          "失败提示 · 保守调整",
+          "时间移入标题，错误内容与恢复按钮完整保留。",
+          failure,
+          "这类卡片不追求大幅压缩。来源仍单独可见，因此高度可能没有明显收益。",
+        ],
+      ];
+      document.querySelector("#examples").innerHTML = scenes
+        .map(
+          ([id, title, description, render, note]) =>
+            `<section><div class="section-head"><h2>${id} / ${title}</h2><p>${description}</p></div><div class="pair">${[false, true].map((a) => `<div class="panel ${a ? "proposed" : ""}"><div class="panel-head"><strong>${a ? "建议压缩后" : "目前的样式"}</strong><span class="badge">${a ? "提案" : "复刻"}</span><span class="measurement"></span></div><div class="stage ${a ? "after" : "before"}"><div class="sample">${render(a)}</div></div></div>`).join("")}</div><p class="footnote">${note}</p></section>`,
+        )
+        .join("");
+      function measure() {
+        document.querySelectorAll("section").forEach((section) => {
+          const samples = section.querySelectorAll(".sample");
+          const heights = [...samples].map((s) =>
+            Math.round(s.getBoundingClientRect().height),
+          );
+          const labels = section.querySelectorAll(".measurement");
+          labels[0].textContent = `${heights[0]} px`;
+          const saved = heights[0] - heights[1];
+          labels[1].textContent = `${heights[1]} px · ${saved >= 0 ? "减少" : "增加"} ${Math.abs(saved)} px`;
+        });
+      }
+      document.querySelectorAll("[data-width]").forEach((b) =>
+        b.addEventListener("click", () => {
+          document.body.classList.toggle(
+            "narrow",
+            b.dataset.width === "narrow",
+          );
+          document
+            .querySelectorAll("[data-width]")
+            .forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+          measure();
+        }),
+      );
+      for (const id of ["highlight", "running"])
+        document.getElementById(id).addEventListener("change", (e) => {
+          document.body.classList.toggle(id, e.target.checked);
+          measure();
+        });
+      document
+        .querySelectorAll("[data-detail]")
+        .forEach((b) =>
+          b.addEventListener("click", () =>
+            document.querySelector("#detail").showModal(),
+          ),
+        );
+      const observer = new ResizeObserver(measure);
+      document.querySelectorAll(".sample").forEach((s) => observer.observe(s));
+      measure();
+    </script>
+  </body>
+</html>

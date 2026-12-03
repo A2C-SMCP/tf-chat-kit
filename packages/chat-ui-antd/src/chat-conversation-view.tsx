@@ -1,8 +1,9 @@
+import { ConversationToolbar } from "./conversation-toolbar.js";
 import { ConversationFailureContext } from "./conversation-failure-card.js";
 import { ChatOutgoingMessages } from "./chat-outgoing-messages.js";
 import { ChatNotices, type ChatNoticeTiming } from "./chat-notices.js";
 import { ChatErrorNotice } from "./chat-diagnostics.js";
-import { Modal, Segmented, Typography, theme } from "antd";
+import { Modal, Segmented, theme } from "antd";
 import {
   useCallback,
   useEffect,
@@ -723,32 +724,25 @@ export const ChatConversationView = ({
             showInterruptButton={false}
             showError={false}
           />
-        ) : snapshot.run?.status === "running" ? (
-          <span role="status" style={{ padding: "4px 12px", fontSize: 12 }}>
-            {labels.sending}
-          </span>
         ) : null}
-        {showEventDetailModeSelector ? (
-          <div
-            style={{
-              alignItems: "center",
-              display: "flex",
-              gap: token.marginXS,
-              justifyContent: "flex-end",
-              padding: `${token.paddingXXS}px ${token.paddingSM}px`,
-            }}
-          >
-            <Typography.Text type="secondary">
-              {labels.eventDetailModeLabel}
-            </Typography.Text>
-            <Segmented
-              aria-label={labels.eventDetailModeLabel}
-              onChange={changeEventDetailMode}
-              options={eventDetailModeOptions}
-              size="small"
-              value={requestedEventDetailMode}
-            />
-          </div>
+        {showEventDetailModeSelector ||
+        (!debug && snapshot.run?.status === "running") ? (
+          <ConversationToolbar>
+            {!debug && snapshot.run?.status === "running" ? (
+              <span role="status" style={{ fontSize: 12 }}>
+                {labels.sending}
+              </span>
+            ) : null}
+            {showEventDetailModeSelector ? (
+              <Segmented
+                aria-label={labels.eventDetailModeLabel}
+                onChange={changeEventDetailMode}
+                options={eventDetailModeOptions}
+                size="small"
+                value={requestedEventDetailMode}
+              />
+            ) : null}
+          </ConversationToolbar>
         ) : null}
         <div
           data-chat-event-layout={resolvedEventDetailMode}

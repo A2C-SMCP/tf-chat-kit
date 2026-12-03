@@ -35,17 +35,8 @@ import { ValueInspector } from "./value-inspector.js";
 import { ChatMarkdownContent } from "./markdown-content.js";
 import { useCommitEffect } from "./use-commit-effect.js";
 
-export const EventTime = ({
-  timestamp,
-  formatTimestamp,
-}: {
-  timestamp: number;
-  formatTimestamp: (timestamp: number) => string;
-}) => {
-  const full = formatTimestamp(timestamp);
-  const time = full.match(/\b\d{2}:\d{2}:\d{2}\b/u)?.[0] ?? full;
-  return <span title={full}>{time}</span>;
-};
+import { EventTime } from "./message-time.js";
+export { EventTime } from "./message-time.js";
 
 const IntermediateMessage = ({
   item,
@@ -94,6 +85,7 @@ const IntermediateMessage = ({
   return (
     <div
       data-chat-generated-text=""
+      className="tf-chat-intermediate"
       style={{
         padding: "10px 16px",
         minWidth: 0,
@@ -101,75 +93,90 @@ const IntermediateMessage = ({
         borderLeft: `3px solid ${token.colorPrimaryBorder}`,
         background: token.colorFillQuaternary,
         borderRadius: 8,
+        containerType: "inline-size",
       }}
     >
-      <Typography.Text
-        type="secondary"
-        style={{ fontSize: 12, display: "block", marginBottom: 4 }}
-      >
-        {item.status === "running" ? <Spin size="small" /> : null}
-        <EventTime
-          timestamp={item.createdAt}
-          formatTimestamp={formatTimestamp}
-        />
-      </Typography.Text>
-      {isFailedStatus(item.status) ? (
-        <Alert
-          type="error"
-          message={item.transitions.at(-1)?.error?.message ?? "Event failed"}
-        />
-      ) : null}
-      <div
-        ref={viewport}
-        id={id}
-        data-chat-progress-collapsed={collapsed ? "true" : "false"}
-        onScroll={(event) => {
-          if (collapsed && event.currentTarget.scrollTop !== 0) {
-            event.currentTarget.scrollTop = 0;
-            toggle.current?.focus({ preventScroll: true });
-          }
-        }}
-        style={{
-          maxHeight: collapsed ? lineHeight * 3 : undefined,
-          overflow: collapsed ? "hidden" : undefined,
-        }}
-        onFocusCapture={(event) => {
-          if (
-            collapsed &&
-            viewport.current &&
-            event.target instanceof HTMLElement &&
-            event.target.getBoundingClientRect().bottom >
-              viewport.current.getBoundingClientRect().bottom
-          )
-            toggle.current?.focus({ preventScroll: true });
-        }}
-      >
-        <div
-          ref={content}
-          style={{ display: "flow-root", lineHeight: `${lineHeight}px` }}
-        >
-          {texts
-            .filter((text) => text.trim().length > 0)
-            .map((text, index) => (
-              <ChatMarkdownContent key={index}>{text}</ChatMarkdownContent>
-            ))}
+      <style>{`
+        .tf-chat-intermediate .tf-chat-markdown + .tf-chat-markdown { margin-top: 8px; }
+        .tf-chat-intermediate-line { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; align-items: start; }
+        .tf-chat-intermediate-meta { display: flex; align-items: center; gap: 6px; max-width: 10rem; }
+        @container (max-width: 400px) {
+          .tf-chat-event-content .tf-chat-intermediate-time { display: none; }
+          .tf-chat-intermediate-line { gap: 6px; }
+        }
+      `}</style>
+      <div className="tf-chat-intermediate-line">
+        <div style={{ minWidth: 0 }}>
+          {isFailedStatus(item.status) ? (
+            <Alert
+              type="error"
+              message={
+                item.transitions.at(-1)?.error?.message ?? "Event failed"
+              }
+            />
+          ) : null}
+          <div
+            ref={viewport}
+            id={id}
+            data-chat-progress-collapsed={collapsed ? "true" : "false"}
+            onScroll={(event) => {
+              if (collapsed && event.currentTarget.scrollTop !== 0) {
+                event.currentTarget.scrollTop = 0;
+                toggle.current?.focus({ preventScroll: true });
+              }
+            }}
+            style={{
+              maxHeight: collapsed ? lineHeight * 3 : undefined,
+              overflow: collapsed ? "hidden" : undefined,
+            }}
+            onFocusCapture={(event) => {
+              if (
+                collapsed &&
+                viewport.current &&
+                event.target instanceof HTMLElement &&
+                event.target.getBoundingClientRect().bottom >
+                  viewport.current.getBoundingClientRect().bottom
+              )
+                toggle.current?.focus({ preventScroll: true });
+            }}
+          >
+            <div
+              ref={content}
+              style={{ display: "flow-root", lineHeight: `${lineHeight}px` }}
+            >
+              {texts
+                .filter((text) => text.trim().length > 0)
+                .map((text, index) => (
+                  <ChatMarkdownContent key={index}>{text}</ChatMarkdownContent>
+                ))}
+            </div>
+          </div>
+          {long ? (
+            <Button
+              ref={toggle}
+              type="link"
+              size="small"
+              aria-expanded={expanded}
+              aria-controls={id}
+              onClick={() => setExpanded((value) => !value)}
+              style={{ paddingInline: 0, marginTop: 4, height: "auto" }}
+            >
+              {expanded
+                ? labels.collapseIntermediateMessage
+                : labels.expandIntermediateMessage}
+            </Button>
+          ) : null}
+        </div>
+        <div className="tf-chat-intermediate-meta">
+          {item.status === "running" ? <Spin size="small" /> : null}
+          <span className="tf-chat-intermediate-time">
+            <EventTime
+              timestamp={item.createdAt}
+              formatTimestamp={formatTimestamp}
+            />
+          </span>
         </div>
       </div>
-      {long ? (
-        <Button
-          ref={toggle}
-          type="link"
-          size="small"
-          aria-expanded={expanded}
-          aria-controls={id}
-          onClick={() => setExpanded((value) => !value)}
-          style={{ paddingInline: 0, marginTop: 4, height: "auto" }}
-        >
-          {expanded
-            ? labels.collapseIntermediateMessage
-            : labels.expandIntermediateMessage}
-        </Button>
-      ) : null}
     </div>
   );
 };
@@ -288,7 +295,12 @@ const EventCompactRow = ({
         {status}
       </Tag>
       <Typography.Text
-        style={{ flexShrink: 0, fontSize: token.fontSizeSM }}
+        style={{
+          flexShrink: 1,
+          minWidth: 0,
+          maxWidth: "40%",
+          fontSize: token.fontSizeSM,
+        }}
         type="secondary"
       >
         <EventTime
@@ -343,6 +355,46 @@ const transitionTabs = (
   />
 );
 
+const EventDetailHeading = ({
+  title,
+  item,
+  formatTimestamp,
+  status,
+  failed = false,
+}: {
+  readonly title: string;
+  readonly item: AgentEvent;
+  readonly formatTimestamp: (timestamp: number) => string;
+  readonly status: string;
+  readonly failed?: boolean;
+}) => (
+  <div
+    style={{
+      display: "flex",
+      alignItems: "baseline",
+      gap: 8,
+      flexWrap: "wrap",
+      paddingBlock: 8,
+    }}
+  >
+    <span style={{ flex: "1 1 8rem", minWidth: 0, overflowWrap: "anywhere" }}>
+      {title}
+    </span>
+    <span
+      style={{
+        display: "flex",
+        gap: 8,
+        flexWrap: "wrap",
+        minWidth: 0,
+        maxWidth: "100%",
+      }}
+    >
+      <EventTime timestamp={item.createdAt} formatTimestamp={formatTimestamp} />
+      <Tag color={failed ? "error" : statusColor(status)}>{status}</Tag>
+    </span>
+  </div>
+);
+
 const AgentEventDetail = ({
   formatTimestamp,
   item,
@@ -354,9 +406,16 @@ const AgentEventDetail = ({
   return (
     <Card
       data-chat-event-detail=""
-      extra={<Tag color={statusColor(item.status)}>{item.status}</Tag>}
+      styles={{ title: { whiteSpace: "normal" } }}
       size="small"
-      title={item.eventType}
+      title={
+        <EventDetailHeading
+          title={item.eventType}
+          item={item}
+          formatTimestamp={formatTimestamp}
+          status={item.status}
+        />
+      }
     >
       <Space direction="vertical" size="small" style={{ width: "100%" }}>
         {failed ? (
@@ -382,9 +441,6 @@ const AgentEventDetail = ({
         ) : (
           <TransitionContent transition={item.transitions[0]!} />
         )}
-        <Typography.Text type="secondary">
-          {formatTimestamp(item.createdAt)}
-        </Typography.Text>
       </Space>
     </Card>
   );
@@ -517,13 +573,17 @@ const ToolEventDetail = ({
   return (
     <Card
       data-chat-event-detail=""
-      extra={
-        <Tag color={failed ? "error" : statusColor(displayStatus)}>
-          {displayStatus}
-        </Tag>
-      }
+      styles={{ title: { whiteSpace: "normal" } }}
       size="small"
-      title={latestCall?.name ?? item.eventType}
+      title={
+        <EventDetailHeading
+          title={latestCall?.name ?? item.eventType}
+          item={item}
+          formatTimestamp={formatTimestamp}
+          status={displayStatus}
+          failed={failed}
+        />
+      }
     >
       <Space direction="vertical" size="small" style={{ width: "100%" }}>
         {failed ? (
@@ -551,9 +611,6 @@ const ToolEventDetail = ({
             transition={item.transitions[0]!}
           />
         )}
-        <Typography.Text type="secondary">
-          {formatTimestamp(item.createdAt)}
-        </Typography.Text>
       </Space>
     </Card>
   );

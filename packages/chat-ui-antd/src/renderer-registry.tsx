@@ -135,6 +135,8 @@ const MessageRenderer = ({ formatTimestamp, item }: ChatRendererProps) => {
     >
       <div
         data-chat-message-role={item.role}
+        role="group"
+        aria-label={item.author?.displayName ?? item.role}
         style={{
           background: isUser ? token.colorPrimaryBg : token.colorFillQuaternary,
           borderRadius: token.borderRadiusLG,
@@ -145,14 +147,34 @@ const MessageRenderer = ({ formatTimestamp, item }: ChatRendererProps) => {
           wordBreak: "break-word",
         }}
       >
-        <Typography.Text
-          style={{ display: "block", fontSize: token.fontSizeSM }}
-          type="secondary"
+        <div
+          data-chat-message-body=""
+          style={{
+            display: "grid",
+            gridTemplateColumns: "minmax(0, 1fr) auto",
+            gap: token.marginSM,
+            alignItems: "start",
+          }}
         >
-          {item.author?.displayName ?? item.role} ·{" "}
-          {formatTimestamp(item.createdAt)}
-        </Typography.Text>
-        <ChatMessageContent message={item} />
+          <div style={{ minWidth: 0 }}>
+            {item.author?.displayName !== undefined ||
+            (!isUser && !isAssistant) ? (
+              <Typography.Text
+                type="secondary"
+                style={{ display: "block", fontSize: token.fontSizeSM }}
+              >
+                {item.author?.displayName ?? item.role}
+              </Typography.Text>
+            ) : null}
+            <ChatMessageContent message={item} />
+          </div>
+          <span style={{ maxWidth: "10rem" }}>
+            <EventTime
+              timestamp={item.createdAt}
+              formatTimestamp={formatTimestamp}
+            />
+          </span>
+        </div>
       </div>
     </div>
   );

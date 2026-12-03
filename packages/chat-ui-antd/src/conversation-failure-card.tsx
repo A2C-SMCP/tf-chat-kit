@@ -78,19 +78,26 @@ export const ConversationFailureCard = (
       <Alert
         type="error"
         showIcon
-        message={title}
+        message={
+          <div
+            style={{
+              display: "flex",
+              alignItems: "baseline",
+              justifyContent: "space-between",
+              gap: 8,
+              flexWrap: "wrap",
+            }}
+          >
+            <span>{title}</span>
+            <EventTime
+              timestamp={item.createdAt}
+              formatTimestamp={formatTimestamp}
+            />
+          </div>
+        }
         description={
           <>
             <Typography.Text type="secondary">
-              {props.displayMode === "timeline" ? (
-                <EventTime
-                  timestamp={item.createdAt}
-                  formatTimestamp={formatTimestamp}
-                />
-              ) : (
-                formatTimestamp(item.createdAt)
-              )}{" "}
-              ·{" "}
               {failure.source === "history"
                 ? labels.failureHistory
                 : labels.failureRealtime}

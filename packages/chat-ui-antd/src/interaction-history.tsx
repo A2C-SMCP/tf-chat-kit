@@ -34,16 +34,26 @@ export const InteractionHistoryView = ({
       : formatAnsweredAtUtc(history.answeredAt);
   return (
     <Space direction="vertical" size="small" style={{ width: "100%" }}>
-      <Typography.Text strong>
-        {labels.interactionHistoryTitle ?? "Interaction history"}
-      </Typography.Text>
-      <Typography.Text type="secondary">
-        {history.direction === "ask"
-          ? (labels.interactionHistoryAsk ?? "Asked")
-          : (labels.interactionHistoryAnswer ?? "Answered")}
-        {" · "}
-        {history.status}
-      </Typography.Text>
+      <div
+        style={{
+          display: "flex",
+          alignItems: "baseline",
+          justifyContent: "space-between",
+          gap: 8,
+          flexWrap: "wrap",
+        }}
+      >
+        <Typography.Text strong>
+          {labels.interactionHistoryTitle ?? "Interaction history"}
+        </Typography.Text>
+        <Typography.Text type="secondary">
+          {history.direction === "ask"
+            ? (labels.interactionHistoryAsk ?? "Asked")
+            : (labels.interactionHistoryAnswer ?? "Answered")}
+          {" · "}
+          {history.status}
+        </Typography.Text>
+      </div>
       {history.question === undefined ? null : (
         <Typography.Paragraph style={{ margin: 0, whiteSpace: "pre-wrap" }}>
           {history.question}
@@ -57,17 +67,28 @@ export const InteractionHistoryView = ({
           {history.answer}
         </Typography.Paragraph>
       )}
-      {history.answeredBy === undefined ? null : (
-        <Typography.Text type="secondary">
-          {labels.interactionHistoryAnsweredBy ?? "Answered by"}:{" "}
-          {history.answeredBy}
-        </Typography.Text>
-      )}
-      {answeredAt === undefined ? null : (
-        <Typography.Text type="secondary">
-          {labels.interactionHistoryAnsweredAt ?? "Answered at"}:{" "}
-          <time dateTime={answeredAt.dateTime}>{answeredAt.text}</time>
-        </Typography.Text>
+      {history.answeredBy === undefined && answeredAt === undefined ? null : (
+        <div
+          style={{
+            display: "flex",
+            gap: 8,
+            flexWrap: "wrap",
+            overflowWrap: "anywhere",
+          }}
+        >
+          {history.answeredBy === undefined ? null : (
+            <Typography.Text type="secondary">
+              {labels.interactionHistoryAnsweredBy ?? "Answered by"}:{" "}
+              {history.answeredBy}
+            </Typography.Text>
+          )}
+          {answeredAt === undefined ? null : (
+            <Typography.Text type="secondary">
+              {labels.interactionHistoryAnsweredAt ?? "Answered at"}:{" "}
+              <time dateTime={answeredAt.dateTime}>{answeredAt.text}</time>
+            </Typography.Text>
+          )}
+        </div>
       )}
       {history.error === undefined ? null : (
         <Typography.Text type="danger">
