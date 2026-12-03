@@ -83,13 +83,16 @@ const schema = {
 export const ChatMarkdownContent = ({
   children,
 }: ChatMarkdownContentProps): ReactNode => (
-  <ReactMarkdown
-    components={components}
-    rehypePlugins={[[rehypeSanitize, schema]]}
-    remarkPlugins={[remarkGfm]}
-    skipHtml
-    urlTransform={(url) => url}
-  >
-    {children}
-  </ReactMarkdown>
+  <div className="tf-chat-markdown">
+    <style>{`.tf-chat-markdown > :last-child { margin-bottom: 0 !important; }`}</style>
+    <ReactMarkdown
+      components={components}
+      rehypePlugins={[[rehypeSanitize, schema]]}
+      remarkPlugins={[remarkGfm]}
+      skipHtml
+      urlTransform={(url) => url}
+    >
+      {children}
+    </ReactMarkdown>
+  </div>
 );

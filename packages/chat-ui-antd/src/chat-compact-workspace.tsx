@@ -1,3 +1,4 @@
+import { ConversationToolbarContext } from "./conversation-toolbar.js";
 import { ChatOutgoingMessages } from "./chat-outgoing-messages.js";
 import {
   Alert,
@@ -124,6 +125,9 @@ export function ChatCompactWorkspace({
   onAccessDenied,
   getPopupContainer,
 }: ChatCompactWorkspaceProps) {
+  const [toolbarTarget, setToolbarTarget] = useState<HTMLDivElement | null>(
+    null,
+  );
   const zh = locale === "zh-CN";
   const labels = resolveChatUiLabels(zh ? compactChatZhCN : undefined);
   const client = useChatClient();
@@ -407,6 +411,7 @@ export function ChatCompactWorkspace({
         }}
       >
         {header}
+
         <div
           data-chat-compact-toolbar="true"
           style={{
@@ -437,6 +442,10 @@ export function ChatCompactWorkspace({
           >
             {fresh ? labels.newConversation : snapshot?.conversation.title}
           </Typography.Text>
+          <div
+            ref={setToolbarTarget}
+            style={{ minWidth: 0, maxWidth: "60%" }}
+          />
           <Tooltip
             title={labels.historyConversations}
             getPopupContainer={getPopupContainer ?? (() => root.current!)}
@@ -447,7 +456,12 @@ export function ChatCompactWorkspace({
               aria-label={String(labels.historyConversations)}
               aria-pressed={page === "history"}
               icon={<HistoryIcon size={14} />}
-              style={{ width: 28, height: 28, flexShrink: 0, borderRadius: 6 }}
+              style={{
+                width: 28,
+                height: 28,
+                flexShrink: 0,
+                borderRadius: 6,
+              }}
               disabled={busy}
               onClick={(event) =>
                 openPage(
@@ -466,7 +480,12 @@ export function ChatCompactWorkspace({
               type="text"
               aria-label={String(labels.newConversation)}
               icon={<PlusIcon size={14} />}
-              style={{ width: 28, height: 28, flexShrink: 0, borderRadius: 6 }}
+              style={{
+                width: 28,
+                height: 28,
+                flexShrink: 0,
+                borderRadius: 6,
+              }}
               disabled={busy}
               onClick={() =>
                 navigate(() => {
@@ -523,7 +542,12 @@ export function ChatCompactWorkspace({
               aria-haspopup="menu"
               aria-expanded={moreOpen}
               icon={<MoreIcon size={14} />}
-              style={{ width: 28, height: 28, flexShrink: 0, borderRadius: 6 }}
+              style={{
+                width: 28,
+                height: 28,
+                flexShrink: 0,
+                borderRadius: 6,
+              }}
               disabled={busy}
             ></Button>
           </Dropdown>
@@ -707,19 +731,21 @@ export function ChatCompactWorkspace({
                 )}
               </div>
             ) : (
-              <ChatConversationView
-                debug={debug}
-                showEventDetailModeSelector={showEventDetailModeSelector}
-                presentation="compact"
-                defaultEventDetailMode="modal"
-                interactionInline={
-                  interactionInlineVisible && interactionClient != null
-                }
-                labels={labels}
-                getDeadlineAt={getDeadlineAt}
-                onRequestAuthentication={onRequestAuthentication}
-                style={{ flex: 1, minHeight: 0, minWidth: 0 }}
-              />
+              <ConversationToolbarContext.Provider value={toolbarTarget}>
+                <ChatConversationView
+                  debug={debug}
+                  showEventDetailModeSelector={showEventDetailModeSelector}
+                  presentation="compact"
+                  defaultEventDetailMode="modal"
+                  interactionInline={
+                    interactionInlineVisible && interactionClient != null
+                  }
+                  labels={labels}
+                  getDeadlineAt={getDeadlineAt}
+                  onRequestAuthentication={onRequestAuthentication}
+                  style={{ flex: 1, minHeight: 0, minWidth: 0 }}
+                />
+              </ConversationToolbarContext.Provider>
             )}
             <span
               style={{
@@ -735,6 +761,7 @@ export function ChatCompactWorkspace({
             </span>
           </div>
         )}
+
         <Modal
           getContainer={getPopupContainer ?? false}
           open={!!rename || !!deleting}

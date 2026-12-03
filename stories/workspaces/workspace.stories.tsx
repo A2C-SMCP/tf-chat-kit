@@ -106,3 +106,23 @@ export const CompactInteraction: Story = {
   name: "紧凑工作区与问询",
   args: { compact: true, interaction: true },
 };
+
+export const TwoCompactWorkspaces: Story = {
+  name: "两个独立紧凑工作区",
+  render: () => (
+    <div
+      style={{
+        display: "grid",
+        gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
+        gap: 16,
+      }}
+    >
+      <div aria-label="Workspace A" role="region">
+        <Workspace compact interaction={false} viewOnly={false} />
+      </div>
+      <div aria-label="Workspace B" role="region">
+        <Workspace compact interaction={false} viewOnly={false} />
+      </div>
+    </div>
+  ),
+};

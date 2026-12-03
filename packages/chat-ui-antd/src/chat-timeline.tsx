@@ -333,7 +333,7 @@ export const ChatTimeline = ({
           .tf-chat-event-card:hover > .tf-chat-event-content > [data-chat-generated-text] { background: var(--tf-event-hover) !important; }
           .tf-chat-event-card:hover { background: var(--tf-event-hover); box-shadow: 0 0 0 1px var(--tf-event-outline); }
           .tf-chat-event-card[data-event-selected="true"], .tf-chat-event-card:focus-within { box-shadow: 0 0 0 1px var(--tf-event-outline); }
-          .tf-chat-event-detail-action { position: absolute; inset-inline-end: 8px; top: 8px; display: grid; place-items: center; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 6px; color: var(--tf-event-primary); background: var(--tf-event-button-bg); cursor: pointer; opacity: 0; }
+          .tf-chat-event-detail-action { position: absolute; inset-inline-end: 8px; top: 8px; display: grid; place-items: center; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 6px; color: var(--tf-event-primary); background: var(--tf-event-button-bg); cursor: pointer; opacity: 1; }
           .tf-chat-event-card:hover .tf-chat-event-detail-action,
           .tf-chat-event-card:focus-within .tf-chat-event-detail-action { opacity: 1; }
           .tf-chat-event-detail-action:focus-visible { outline: 2px solid var(--tf-event-primary); outline-offset: 2px; }

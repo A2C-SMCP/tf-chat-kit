@@ -1,7 +1,7 @@
 import { defineConfig } from "@playwright/test";
 export default defineConfig({
   testDir: ".",
-  testMatch: "smoke.spec.ts",
+  testMatch: ["smoke.spec.ts", "density.spec.ts"],
   workers: 1,
   timeout: 30_000,
   outputDir: "../.artifacts/storybook-results",

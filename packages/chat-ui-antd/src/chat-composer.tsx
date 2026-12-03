@@ -8,7 +8,7 @@ import {
   appendComposerReference,
   useChatDocumentSource,
 } from "@turingfocus/chat-react";
-import { Button, Input, Modal, Space, Typography, theme } from "antd";
+import { Button, Input, Modal, Space, Tooltip, Typography, theme } from "antd";
 import {
   useCallback,
   useContext,
@@ -104,6 +104,12 @@ export const ChatComposer = ({
   const { token } = theme.useToken();
   const labels = resolveChatUiLabels(labelOverrides);
   const shortcutHintId = useId();
+  const shortcutHint =
+    sendShortcut === "enter"
+      ? (labels.composerEnterHint ??
+        "Enter or Ctrl+Enter to send · Shift+Enter for a new line")
+      : (labels.composerCtrlEnterHint ??
+        "Enter for a new line · Ctrl+Enter to send");
   const composing = useRef(false);
   const submissionInFlight = useRef(false);
   const [draft, setDraft] = useState("");
@@ -570,20 +576,22 @@ export const ChatComposer = ({
                   : labels.interrupt}
             </Button>
           )}
-          <Button
-            disabled={
-              disabled ||
-              uploading.some((item) => item.error === undefined) ||
-              (text.trim().length === 0 && attachments.length === 0)
-            }
-            loading={submitting}
-            onClick={() => {
-              void submit();
-            }}
-            type="primary"
-          >
-            {submitting ? labels.sending : labels.send}
-          </Button>
+          <Tooltip title={shortcutHint} trigger={["hover", "focus"]}>
+            <Button
+              disabled={
+                disabled ||
+                uploading.some((item) => item.error === undefined) ||
+                (text.trim().length === 0 && attachments.length === 0)
+              }
+              loading={submitting}
+              onClick={() => {
+                void submit();
+              }}
+              type="primary"
+            >
+              {submitting ? labels.sending : labels.send}
+            </Button>
+          </Tooltip>
         </div>
       </div>
       {attachmentUnavailable && (
@@ -592,17 +600,21 @@ export const ChatComposer = ({
           {labels.capabilityUnavailableDescription}
         </div>
       )}
-      <Typography.Text
+      <span
         id={shortcutHintId}
-        type="secondary"
-        style={{ display: "block", fontSize: token.fontSizeSM }}
+        style={{
+          position: "absolute",
+          width: 1,
+          height: 1,
+          padding: 0,
+          margin: -1,
+          overflow: "hidden",
+          clipPath: "inset(50%)",
+          whiteSpace: "nowrap",
+        }}
       >
-        {sendShortcut === "enter"
-          ? (labels.composerEnterHint ??
-            "Enter or Ctrl+Enter to send · Shift+Enter for a new line")
-          : (labels.composerCtrlEnterHint ??
-            "Enter for a new line · Ctrl+Enter to send")}
-      </Typography.Text>
+        {shortcutHint}
+      </span>
       {attachments.length === 0 && uploading.length === 0 ? null : (
         <Space wrap size="small" style={{ marginBlockStart: token.marginXS }}>
           {attachments.map((attachment) => (
