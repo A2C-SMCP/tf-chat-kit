@@ -1,5 +1,13 @@
 # @turingfocus/chat-ui-antd
 
+## 0.15.1
+
+### Patch Changes
+
+- 0517894: Compact default chat metadata: place message times beside content, preserve custom authors and full timestamps on focus/tap, remove final Markdown spacing, move compact workspace display controls into its toolbar, and consolidate detail/history/error metadata. Composer shortcut instructions remain accessible from the input and send tooltip. No protocol, credential, or command behavior changes.
+  - @turingfocus/chat-protocol@0.15.1
+  - @turingfocus/chat-react@0.15.1
+
 ## 0.15.0
 
 ### Minor Changes

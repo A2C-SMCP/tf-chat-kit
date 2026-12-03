@@ -1,5 +1,7 @@
 # @turingfocus/chat-protocol
 
+## 0.15.1
+
 ## 0.15.0
 
 ## 0.14.0
