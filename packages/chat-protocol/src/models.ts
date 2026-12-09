@@ -540,6 +540,8 @@ export type ChatUpdate =
       readonly kind: "run.replace";
       readonly conversationId: ConversationId;
       readonly run: Run | null;
+      /** The replacement could not establish whether a run is active. */
+      readonly runStatusUnavailable?: true | undefined;
     }
   | {
       readonly kind: "capabilities.replace";

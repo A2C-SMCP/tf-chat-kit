@@ -64,22 +64,73 @@ import type { TFRobotGatewayOptions, TFRobotMessageCreator } from "./types.js";
 const DEFAULT_PAGE_SIZE = 20;
 const MAX_PAGE_SIZE = 100;
 const RECONNECT_STATUS_TIMEOUT_MS = 10_000;
+const MAX_OPTIONAL_STATUS_WAIT_MS = 1_000;
+
+// Leave part of the original budget available for history, joining and
+// snapshot publication even when the optional status request never responds.
+const optionalStatusDeadline = (deadlineAt: number, now: number): number =>
+  now +
+  Math.min(MAX_OPTIONAL_STATUS_WAIT_MS, Math.floor((deadlineAt - now) / 2));
 
 // Temporary failures may degrade status only. Access and contract failures
 // still propagate, and the caller's overall deadline still applies.
-const isTemporaryStatusFailure = (error: ChatError): boolean =>
-  error.retryable &&
-  error.diagnostic?.phase !== "session" &&
-  (error.code === "server" ||
+const isTemporaryStatusFailure = (error: ChatError): boolean => {
+  const { phase, httpStatus } = error.diagnostic ?? {};
+  if (!error.retryable || phase === "session") return false;
+  const retryableHttpStatus =
+    httpStatus === 408 || httpStatus === 429 || (httpStatus ?? 0) >= 500;
+  return (
+    error.code === "server" ||
     error.code === "network" ||
-    error.diagnostic?.httpStatus === 429 ||
-    error.diagnostic?.httpStatus === 408);
+    retryableHttpStatus ||
+    (error.code === "timeout" &&
+      (phase === "request" || phase === "response") &&
+      (httpStatus === undefined || httpStatus < 400))
+  );
+};
 
 const isConversationAccessDenial = (error: ChatError): boolean =>
-  error.code === "authorization" || error.code === "not-found";
+  error.code === "authorization" ||
+  error.code === "not-found" ||
+  (error.code === "timeout" &&
+    (error.diagnostic?.httpStatus === 403 ||
+      error.diagnostic?.httpStatus === 404));
 
 const isConversationAccessFailure = (error: ChatError): boolean =>
-  error.code === "authentication" || isConversationAccessDenial(error);
+  error.code === "authentication" ||
+  (error.code === "timeout" && error.diagnostic?.httpStatus === 401) ||
+  isConversationAccessDenial(error);
+
+// An access status received in HTTP headers is definitive, even if its
+// optional error body did not arrive by the status probe's deadline.
+const unconfirmedAuthentication = (error: ChatError): ChatError => ({
+  ...error,
+  code: "authentication",
+  message: "TFRobot status did not confirm access with the refreshed session",
+  retryable: false,
+});
+
+const normalizeAccessTimeout = (error: ChatError): ChatError => {
+  if (error.diagnostic?.reasonCode === "authentication-retry-unconfirmed")
+    return unconfirmedAuthentication(error);
+  if (error.code !== "timeout") return error;
+  const status = error.diagnostic?.httpStatus;
+  const code =
+    status === 401
+      ? "authentication"
+      : status === 403
+        ? "authorization"
+        : status === 404
+          ? "not-found"
+          : undefined;
+  if (code === undefined) return error;
+  return {
+    ...error,
+    code,
+    message: `TFRobot request failed with HTTP ${status}`,
+    retryable: false,
+  };
+};
 
 const readConversation = <History, Status>(
   readHistory: (signal: AbortSignal) => Promise<GatewayResult<History>>,
@@ -405,7 +456,10 @@ export class TFRobotChatGateway implements ChatGateway {
         limit: MAX_PAGE_SIZE,
       });
     }
-    const [history, status] = await readConversation(
+    const boundStatusRead =
+      this.#options.serverProfile?.kind === "current-server" &&
+      input.previousCursor === undefined;
+    const [history, statusRead] = await readConversation(
       (signal) =>
         this.#http.request({
           method: "GET",
@@ -425,12 +479,26 @@ export class TFRobotChatGateway implements ChatGateway {
           method: "GET",
           path: conversationPath(input.conversationId, "status"),
           operation: "read",
-          options: input,
+          options: boundStatusRead
+            ? {
+                deadlineAt: optionalStatusDeadline(
+                  input.deadlineAt,
+                  this.#now(),
+                ),
+              }
+            : input,
           conversationId: input.conversationId,
           schema: statusDtoSchema,
           signal,
         }),
     );
+    const status =
+      boundStatusRead && !statusRead.ok
+        ? ({
+            ok: false,
+            error: normalizeAccessTimeout(statusRead.error),
+          } as const)
+        : statusRead;
     if (!isGatewayDeadlineExceeded(input, this.#now())) {
       if (!status.ok && isConversationAccessDenial(status.error)) return status;
       if (!history.ok && isConversationAccessFailure(history.error))
@@ -439,7 +507,8 @@ export class TFRobotChatGateway implements ChatGateway {
         return status;
     }
     if (!history.ok && history.error.code === "timeout") return history;
-    if (!status.ok && status.error.code === "timeout") return status;
+    if (!boundStatusRead && !status.ok && status.error.code === "timeout")
+      return status;
     const requestDeadline =
       this.#deadlineResult<ReturnType<typeof mapSnapshot>>(input);
     if (requestDeadline !== undefined) return requestDeadline;
@@ -741,23 +810,77 @@ export class TFRobotChatGateway implements ChatGateway {
   async #loadCurrentServerRestSnapshot(
     input: CurrentServerRestInput,
   ): Promise<GatewayResult<CurrentServerRestSnapshot>> {
+    const sessionInvalidations = new Map<number, Promise<void>>();
+    const [history, status] = await readConversation(
+      (signal) =>
+        this.#readRecoveryHistory({ ...input, signal }, sessionInvalidations),
+      (signal) =>
+        this.#http.request({
+          method: "GET",
+          path: conversationPath(input.conversationId, "status"),
+          operation: "read",
+          options: {
+            deadlineAt: optionalStatusDeadline(input.deadlineAt, this.#now()),
+          },
+          conversationId: input.conversationId,
+          schema: statusDtoSchema,
+          session: input.session,
+          sessionInvalidations,
+          signal,
+        }),
+      input.signal,
+    );
+    if (!isGatewayDeadlineExceeded(input, this.#now())) {
+      if (!status.ok && isConversationAccessDenial(status.error))
+        return { ok: false, error: normalizeAccessTimeout(status.error) };
+      if (!history.ok && isConversationAccessFailure(history.error))
+        return history;
+      if (!status.ok && isConversationAccessFailure(status.error)) {
+        return status.error.diagnostic?.reasonCode ===
+          "session-invalidation-timeout"
+          ? status
+          : { ok: false, error: normalizeAccessTimeout(status.error) };
+      }
+      if (input.retryingAuthentication && !status.ok)
+        return { ok: false, error: unconfirmedAuthentication(status.error) };
+    }
+    if (!history.ok) return history;
+    if (isGatewayDeadlineExceeded(input, this.#now()))
+      return {
+        ok: false,
+        error: createGatewayDeadlineExceededError(input.conversationId),
+      };
+    if (!status.ok && !isTemporaryStatusFailure(status.error)) return status;
+
+    let run: CurrentServerRestSnapshot["run"];
+    try {
+      run = status.ok ? mapRun(input.conversationId, status.value) : null;
+    } catch {
+      return this.#mappingError(
+        "TFRobot recovery status could not be normalized",
+      );
+    }
+    return {
+      ok: true,
+      value: {
+        ...history.value,
+        run,
+        ...(status.ok ? {} : { runStatusUnavailable: true }),
+      },
+    };
+  }
+
+  async #readRecoveryHistory(
+    input: CurrentServerRestInput,
+    sessionInvalidations: Map<number, Promise<void>>,
+  ): Promise<
+    GatewayResult<
+      Omit<CurrentServerRestSnapshot, "run" | "runStatusUnavailable">
+    >
+  > {
     const historyRevision = this.#messageIdentities?.beginHistoryRead();
-    const sessionInvalidations = input.initialPreflight
-      ? new Map<number, Promise<void>>()
-      : undefined;
-    const readStatus = (signal: AbortSignal = input.signal) =>
-      this.#http.request({
-        method: "GET",
-        path: conversationPath(input.conversationId, "status"),
-        operation: "read",
-        options: input,
-        conversationId: input.conversationId,
-        schema: statusDtoSchema,
-        session: input.session,
-        sessionInvalidations,
-        signal,
-      });
-    const readHistory = (cursor?: string, signal: AbortSignal = input.signal) =>
+    let itemCount = 0;
+    const readHistory = (cursor?: string) =>
       this.#http.request({
         method: "GET",
         path: conversationPath(input.conversationId, "messages"),
@@ -778,34 +901,8 @@ export class TFRobotChatGateway implements ChatGateway {
         schema: historyDtoSchema,
         session: input.session,
         sessionInvalidations,
-        signal,
+        signal: input.signal,
       });
-    let itemCount = 0;
-    const [initialHistory, status] = input.initialPreflight
-      ? await readConversation(
-          (signal) => readHistory(undefined, signal),
-          readStatus,
-          input.signal,
-        )
-      : ([undefined, await readStatus()] as const);
-    if (initialHistory && !isGatewayDeadlineExceeded(input, this.#now())) {
-      if (!status.ok && isConversationAccessDenial(status.error)) return status;
-      if (
-        !initialHistory.ok &&
-        isConversationAccessFailure(initialHistory.error)
-      )
-        return initialHistory;
-    }
-
-    // For initial join, the protected history read still has to succeed with
-    // the same session that will be used for the socket handshake. Reconnect
-    // rebase continues to require a known run status.
-    if (
-      !status.ok &&
-      (!input.initialPreflight || !isTemporaryStatusFailure(status.error))
-    )
-      return status;
-
     const updates: ChatUpdate[] = [];
     const seenRecoveryIdentities = new Set<string>();
     const seenCursors = new Set<string>();
@@ -815,10 +912,7 @@ export class TFRobotChatGateway implements ChatGateway {
     let exhausted = false;
 
     for (let page = 0; page < input.limits.maxPages; page += 1) {
-      const history =
-        page === 0 && initialHistory !== undefined
-          ? initialHistory
-          : await readHistory(cursor);
+      const history = await readHistory(cursor);
       if (!history.ok) return history;
 
       let pageUpdates: ChatUpdate[];
@@ -914,21 +1008,12 @@ export class TFRobotChatGateway implements ChatGateway {
       if (page + 1 === input.limits.maxPages) boundedBy = "max-pages";
     }
 
-    let run: CurrentServerRestSnapshot["run"];
-    try {
-      run = status.ok ? mapRun(input.conversationId, status.value) : null;
-    } catch {
-      return this.#mappingError(
-        "TFRobot recovery status could not be normalized",
-      );
-    }
     return {
       ok: true,
       value: {
         ...(boundedBy === undefined ? {} : { boundedBy }),
         checkpointReached,
         exhausted,
-        run,
         updates,
       },
     };

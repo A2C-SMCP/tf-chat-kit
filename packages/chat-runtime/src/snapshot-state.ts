@@ -421,10 +421,14 @@ export const applySnapshotUpdate = (
       return applyTransition(state, update);
     case "run.replace": {
       const run = cloneImmutable(update.run);
-      return !state.snapshot.runStatusUnavailable &&
+      return update.runStatusUnavailable ===
+        state.snapshot.runStatusUnavailable &&
         deepEqual(run, state.snapshot.run)
         ? state
-        : updateSnapshotState(state, { run, runStatusUnavailable: undefined });
+        : updateSnapshotState(state, {
+            run,
+            runStatusUnavailable: update.runStatusUnavailable,
+          });
     }
     case "capabilities.replace": {
       const capabilities = cloneImmutable(update.capabilities);

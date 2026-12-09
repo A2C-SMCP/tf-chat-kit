@@ -415,6 +415,7 @@ export interface CurrentServerRestInput extends GatewayRequestOptions {
   readonly conversationId: string;
   readonly limits: ResolvedTFRobotCurrentServerRebaseOptions;
   readonly session: TFRobotSession;
+  readonly retryingAuthentication?: true;
   readonly signal: AbortSignal;
 }
 
@@ -423,6 +424,7 @@ export interface CurrentServerRestSnapshot {
   readonly checkpointReached: boolean;
   readonly exhausted: boolean;
   readonly run: Run | null;
+  readonly runStatusUnavailable?: true;
   readonly updates: readonly ChatUpdate[];
 }
 
@@ -649,6 +651,7 @@ export class TFRobotSocketClient {
         !preflight.ok &&
         preflight.error.code === "authentication" &&
         preflight.error.diagnostic?.httpStatus === 401 &&
+        preflight.error.diagnostic?.reasonCode !== "deadline-exceeded" &&
         !this.#disposed &&
         !establishmentAbort.signal.aborted &&
         this.#now() < options.deadlineAt
@@ -664,10 +667,19 @@ export class TFRobotSocketClient {
         if (refreshed.kind === "value") {
           initialSession = refreshed.value;
           this.#transports.isolateAuthentication(authOf(initialSession));
-          preflight = await this.#currentServerRestLoader({
+          const retriedPreflight = await this.#currentServerRestLoader({
             ...preflightInput,
+            retryingAuthentication: true,
             session: initialSession,
           });
+          // An incomplete probe on the refreshed session cannot erase the
+          // observed rejection from the first attempt.
+          if (
+            retriedPreflight.ok ||
+            retriedPreflight.error.code !== "timeout" ||
+            this.#now() >= options.deadlineAt
+          )
+            preflight = retriedPreflight;
         } else if (refreshed.kind === "deadline") {
           preflight = {
             ok: false,
@@ -1081,9 +1093,19 @@ export class TFRobotSocketClient {
       }
       if (!result.ok) {
         const error = sanitizeCredentialError(result.error, credentialValues);
-        if (error.code === "authentication" || error.code === "authorization") {
-          report(error, "authentication");
-          return { kind: "auth-required", code: error.code };
+        const httpStatus = error.diagnostic?.httpStatus;
+        if (
+          error.code === "authentication" ||
+          error.code === "authorization" ||
+          (error.code === "timeout" &&
+            (httpStatus === 401 || httpStatus === 403))
+        ) {
+          const code =
+            error.code === "authorization" || httpStatus === 403
+              ? "authorization"
+              : "authentication";
+          report({ ...error, code }, "authentication");
+          return { kind: "auth-required", code };
         }
         report(error, "recovery");
         return { kind: "failure" };
@@ -1117,6 +1139,9 @@ export class TFRobotSocketClient {
             kind: "run.replace",
             conversationId: errorConversationId(),
             run: result.value.run,
+            ...(result.value.runStatusUnavailable
+              ? { runStatusUnavailable: true }
+              : {}),
           }),
         );
       }

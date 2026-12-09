@@ -948,6 +948,7 @@ export const chatUpdateParser: z.ZodType<ChatUpdate> = z
       kind: z.literal("run.replace"),
       conversationId: idParser,
       run: runParser.nullable(),
+      runStatusUnavailable: z.literal(true).optional(),
     }),
     z.object({
       kind: z.literal("capabilities.replace"),

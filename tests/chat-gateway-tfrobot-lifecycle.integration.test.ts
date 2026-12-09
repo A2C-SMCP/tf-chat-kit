@@ -114,8 +114,21 @@ describe("TFRobot Gateway real Socket.IO lifecycle", () => {
 
   it.each([
     { statusHttp: 500, historyHttp: 200, errorCode: undefined },
+    {
+      statusHttp: 500,
+      historyHttp: 200,
+      holdStatus: true,
+      errorCode: undefined,
+    },
     { statusHttp: 500, historyHttp: 500, errorCode: "server" },
+    { statusHttp: 401, historyHttp: 200, holdRefreshedStatusBody: true },
     { statusHttp: 401, historyHttp: 200, errorCode: "authentication" },
+    {
+      statusHttp: 401,
+      historyHttp: 200,
+      holdUnauthorizedStatusBody: true,
+      errorCode: "authentication",
+    },
     { statusHttp: 403, historyHttp: 200, errorCode: "authorization" },
     { statusHttp: 403, historyHttp: 500, errorCode: "authorization" },
     {
@@ -140,17 +153,25 @@ describe("TFRobot Gateway real Socket.IO lifecycle", () => {
       errorCode: "authorization",
     },
   ])(
-    "opens an existing conversation only with readable history (status $statusHttp, history $historyHttp)",
+    "opens existing history and preserves access failures ($statusHttp, $historyHttp, held status $holdStatus)",
     async ({
       preflightStatusHttp,
       statusHttp,
       historyHttp,
       holdFullHistory,
+      holdStatus,
       holdPreflightStatus,
+      holdRefreshedStatusBody,
+      holdUnauthorizedStatusBody,
       errorCode,
     }) => {
       let statusRequests = 0;
       let runStatus = statusHttp;
+      let statusHeld = holdStatus;
+      let missedMessage = false;
+      let recoveryStatusClosed = false;
+      let denyRecoveryWithHeldBody = false;
+      let fetchedSecondRecoveryPageWhileStatusHeld = false;
       let messagesStatus = historyHttp;
       let joins = 0;
       let sentMessages = 0;
@@ -161,7 +182,29 @@ describe("TFRobot Gateway real Socket.IO lifecycle", () => {
         let status = 200;
         let data: unknown;
         if (url.pathname === "/v1/chat/conversations/42/status") {
-          if (++statusRequests === 1 && holdPreflightStatus) return;
+          statusRequests++;
+          if (holdUnauthorizedStatusBody) {
+            response.writeHead(401, { "Content-Type": "application/json" });
+            response.flushHeaders();
+            return;
+          }
+          if (
+            denyRecoveryWithHeldBody ||
+            (holdRefreshedStatusBody && statusRequests > 1)
+          ) {
+            response.writeHead(denyRecoveryWithHeldBody ? 403 : 200, {
+              "Content-Type": "application/json",
+            });
+            response.flushHeaders();
+            return;
+          }
+          if ((statusRequests === 1 && holdPreflightStatus) || statusHeld) {
+            if (missedMessage)
+              response.once("close", () => {
+                recoveryStatusClosed = true;
+              });
+            return;
+          }
           status =
             statusRequests === 1
               ? (preflightStatusHttp ?? runStatus)
@@ -178,23 +221,49 @@ describe("TFRobot Gateway real Socket.IO lifecycle", () => {
             } else if (holdFullHistory) {
               return;
             }
+            const pagedRecovery =
+              statusHeld &&
+              missedMessage &&
+              url.searchParams.get("count") === "-50";
+            const secondRecoveryPage =
+              url.searchParams.get("cursor") === "recovery-next";
+            if (pagedRecovery && secondRecoveryPage)
+              fetchedSecondRecoveryPageWhileStatusHeld = !recoveryStatusClosed;
             data = {
               messages: [
-                {
-                  msgId: "retained-message",
-                  conversationId: 42,
-                  role: "assistant",
-                  msgType: "text",
-                  content: "Previously saved history",
-                  createTimestamp: 1000,
-                },
+                ...(missedMessage && (!pagedRecovery || secondRecoveryPage)
+                  ? [
+                      {
+                        msgId: "missed-while-offline",
+                        conversationId: 42,
+                        role: "assistant",
+                        msgType: "text",
+                        content: "Recovered without status",
+                        createTimestamp: 2000,
+                      },
+                    ]
+                  : []),
+                ...(!pagedRecovery || secondRecoveryPage
+                  ? [
+                      {
+                        msgId: "retained-message",
+                        conversationId: 42,
+                        role: "assistant",
+                        msgType: "text",
+                        content: "Previously saved history",
+                        createTimestamp: 1000,
+                      },
+                    ]
+                  : []),
               ],
               events: [],
               cursor:
-                url.searchParams.get("count") === "1" ||
-                url.searchParams.has("cursor")
-                  ? null
-                  : "older",
+                pagedRecovery && !secondRecoveryPage
+                  ? "recovery-next"
+                  : url.searchParams.get("count") === "1" ||
+                      url.searchParams.has("cursor")
+                    ? null
+                    : "older",
             };
           }
         } else if (url.pathname === "/v1/chat/conversations") {
@@ -248,10 +317,28 @@ describe("TFRobot Gateway real Socket.IO lifecycle", () => {
       cleanups.push(async () => {
         workspace.dispose();
         await client.dispose({ deadlineAt: deadlineAt() });
+        httpServer.closeAllConnections();
         await new Promise<void>((resolve) => io.close(() => resolve()));
       });
 
-      const loadInput = { conversationId: "42", deadlineAt: deadlineAt() };
+      const loadInput = () => ({
+        conversationId: "42",
+        deadlineAt: deadlineAt(),
+      });
+      if (holdRefreshedStatusBody) {
+        expect(await gateway.loadConversation(loadInput())).toMatchObject({
+          ok: false,
+          error: {
+            code: "authentication",
+            diagnostic: {
+              reasonCode: "authentication-retry-unconfirmed",
+              httpStatus: 200,
+            },
+          },
+        });
+        expect(statusRequests).toBe(2);
+        return;
+      }
       await workspace.start();
       if (errorCode !== undefined) {
         expect(workspace.getSnapshot()).toMatchObject({
@@ -260,7 +347,7 @@ describe("TFRobot Gateway real Socket.IO lifecycle", () => {
         });
         expect(client.getSnapshot()).toBeNull();
         expect(joins).toBe(holdFullHistory ? 1 : 0);
-        expect(await gateway.loadConversation(loadInput)).toMatchObject({
+        expect(await gateway.loadConversation(loadInput())).toMatchObject({
           ok: false,
           error: { code: errorCode },
         });
@@ -286,24 +373,25 @@ describe("TFRobot Gateway real Socket.IO lifecycle", () => {
         runStatusUnavailable: true,
         timeline: [{ content: { text: "Previously saved history" } }],
       });
-      expect(await gateway.loadConversation(loadInput)).toMatchObject({
+      expect(await gateway.loadConversation(loadInput())).toMatchObject({
         ok: true,
         value: { runStatusUnavailable: true },
       });
 
-      const send = { ...loadInput, text: "Follow up" };
+      const send = { ...loadInput(), text: "Follow up" };
       expect(await client.sendText(send)).toMatchObject({
         ok: false,
         error: { code: "conflict" },
       });
-      expect(await client.interrupt(loadInput)).toMatchObject({
+      expect(await client.interrupt(loadInput())).toMatchObject({
         ok: false,
         error: { code: "conflict" },
       });
       expect(sentMessages).toBe(0);
 
+      statusHeld = false;
       runStatus = 200;
-      expect(await client.loadConversation(loadInput)).toMatchObject({
+      expect(await client.loadConversation(loadInput())).toMatchObject({
         ok: true,
       });
       expect(client.getSnapshot()?.runStatusUnavailable).toBeUndefined();
@@ -311,17 +399,50 @@ describe("TFRobot Gateway real Socket.IO lifecycle", () => {
       expect(await client.sendText(send)).toMatchObject({ ok: true });
       expect(sentMessages).toBe(1);
 
+      missedMessage = true;
+      runStatus = 500;
+      statusHeld = holdStatus;
+      currentSocket!.conn.close();
+      await vi.waitFor(
+        () => {
+          expect(client.getSnapshot()).toMatchObject({
+            lifecycle: {
+              status: "degraded",
+              recovery: {
+                complete: false,
+                assurance: "best-effort",
+                source: "rest-rebase",
+              },
+            },
+            runStatusUnavailable: true,
+            timeline: expect.arrayContaining([
+              expect.objectContaining({
+                content: expect.objectContaining({
+                  text: "Recovered without status",
+                }),
+              }),
+            ]),
+          });
+        },
+        { timeout: 3000 },
+      );
+      expect(await client.sendText(send)).toMatchObject({ ok: false });
+      expect(sentMessages).toBe(1);
+      if (holdStatus)
+        expect(fetchedSecondRecoveryPageWhileStatusHeld).toBe(true);
+
+      statusHeld = false;
       // Loading an older page after status recovers must not swallow the
       // authoritative idle status that Runtime will receive on reconnect.
       runStatus = 500;
-      expect(await client.loadConversation(loadInput)).toMatchObject({
+      expect(await client.loadConversation(loadInput())).toMatchObject({
         ok: true,
         value: { runStatusUnavailable: true },
       });
       runStatus = 200;
       expect(
         await client.loadConversation({
-          ...loadInput,
+          ...loadInput(),
           previousCursor: "older",
         }),
       ).toMatchObject({
@@ -330,7 +451,7 @@ describe("TFRobot Gateway real Socket.IO lifecycle", () => {
       });
       // An independent Gateway read can see idle while the active client
       // still has an unavailable status (for example, a discarded load).
-      expect(await gateway.loadConversation(loadInput)).toMatchObject({
+      expect(await gateway.loadConversation(loadInput())).toMatchObject({
         ok: true,
         value: { run: null },
       });
@@ -347,13 +468,49 @@ describe("TFRobot Gateway real Socket.IO lifecycle", () => {
       );
       expect(client.getSnapshot()?.runStatusUnavailable).toBeUndefined();
 
+      if (holdStatus) {
+        runStatus = 500;
+        await client.loadConversation(loadInput());
+        expect(client.getSnapshot()?.runStatusUnavailable).toBe(true);
+        denyRecoveryWithHeldBody = true;
+        expect(await gateway.loadConversation(loadInput())).toMatchObject({
+          ok: false,
+          error: { code: "authorization", diagnostic: { httpStatus: 403 } },
+        });
+        expect(await client.loadConversation(loadInput())).toMatchObject({
+          ok: false,
+          error: { code: "authorization" },
+        });
+        expect(client.getSnapshot()?.lifecycle?.status).toBe(
+          "subscription-failed",
+        );
+
+        denyRecoveryWithHeldBody = false;
+        runStatus = 200;
+        expect(await client.loadConversation(loadInput())).toMatchObject({
+          ok: true,
+        });
+        denyRecoveryWithHeldBody = true;
+        messagesStatus = 500;
+        currentSocket!.conn.close();
+        await vi.waitFor(
+          () => {
+            expect(client.getSnapshot()?.lifecycle?.status).toBe(
+              "auth-required",
+            );
+          },
+          { timeout: 3000 },
+        );
+        return;
+      }
+
       runStatus = 500;
-      await client.loadConversation(loadInput);
+      await client.loadConversation(loadInput());
       expect(client.getSnapshot()?.runStatusUnavailable).toBe(true);
       runStatus = 403;
       expect(
         await client.loadConversation({
-          ...loadInput,
+          ...loadInput(),
           previousCursor: "older",
         }),
       ).toMatchObject({ ok: false, error: { code: "authorization" } });
@@ -362,10 +519,11 @@ describe("TFRobot Gateway real Socket.IO lifecycle", () => {
         runStatusUnavailable: true,
       });
     },
+    16_000,
   );
 
-  it.each([401, 403, 200])(
-    "retries current-server subscription preflight once after a 401 (second status %i)",
+  it.each([401, 403, 200, 500, "hang"] as const)(
+    "retries current-server subscription preflight once after a 401 (second status %s)",
     async (secondStatus) => {
       const statusTokens: Array<string | undefined> = [];
       const historyTokens: Array<string | undefined> = [];
@@ -387,6 +545,7 @@ describe("TFRobot Gateway real Socket.IO lifecycle", () => {
             ? secondStatus
             : 200;
         const sendResponse = () => {
+          if (status === "hang") return;
           response.writeHead(status, { "Content-Type": "application/json" });
           response.end(
             JSON.stringify({
@@ -440,6 +599,7 @@ describe("TFRobot Gateway real Socket.IO lifecycle", () => {
       });
       cleanups.push(async () => {
         await gateway.dispose({ deadlineAt: deadlineAt() });
+        httpServer.closeAllConnections();
         await new Promise<void>((resolve) =>
           socketServer.close(() => resolve()),
         );
@@ -454,7 +614,7 @@ describe("TFRobot Gateway real Socket.IO lifecycle", () => {
       );
       expect(statusRequests).toBe(2);
       expect(onSessionInvalid).toHaveBeenCalledTimes(
-        secondStatus === 200 ? 1 : 2,
+        secondStatus === 401 || secondStatus === 403 ? 2 : 1,
       );
       expect(statusTokens).toEqual([
         "Bearer rejected-session",
@@ -475,7 +635,7 @@ describe("TFRobot Gateway real Socket.IO lifecycle", () => {
         expect(result).toMatchObject({
           ok: false,
           error: {
-            code: secondStatus === 401 ? "authentication" : "authorization",
+            code: secondStatus === 403 ? "authorization" : "authentication",
           },
         });
         expect(handshakeTokens).toEqual([]);
