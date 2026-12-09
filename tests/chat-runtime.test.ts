@@ -1633,6 +1633,222 @@ describe("ChatClient lifecycle and merge behavior", () => {
     await client.dispose({ deadlineAt: deadlineAt() });
   });
 
+  it.each([false, true])(
+    "retries run status when the refreshed Gateway snapshot is history-only (was live: %s)",
+    async (wasLive) => {
+      const memory = createMemoryChatGateway();
+      const client = createChatClient({
+        gateway: memory.gateway,
+        cache: false,
+      });
+      const snapshot = {
+        ...memory.fixtures.initialSnapshot,
+        run: null,
+        capabilities: {
+          ...memory.fixtures.initialSnapshot.capabilities,
+          liveUpdates: false,
+        },
+      };
+      const input = {
+        conversationId: snapshot.conversation.id,
+        deadlineAt: deadlineAt(),
+      };
+      memory.controller.setSnapshot({
+        ...snapshot,
+        capabilities: { ...snapshot.capabilities, liveUpdates: wasLive },
+        runStatusUnavailable: true,
+      });
+      await client.loadConversation(input);
+      memory.controller.failNext("subscribe", {
+        code: "validation",
+        message: "No realtime subscription",
+        retryable: false,
+      });
+      memory.controller.setSnapshot(snapshot);
+      await expect(client.loadConversation(input)).resolves.toMatchObject({
+        ok: true,
+        value: { run: null, capabilities: { liveUpdates: false } },
+      });
+      expect(client.getSnapshot()?.runStatusUnavailable).toBeUndefined();
+      await client.dispose({ deadlineAt: deadlineAt() });
+    },
+  );
+
+  it("keeps a status retry blocked after the subscription rejects the join", async () => {
+    const memory = createMemoryChatGateway();
+    const client = createChatClient({ gateway: memory.gateway, cache: false });
+    const subscribe = vi.spyOn(memory.gateway, "subscribe");
+    const input = {
+      conversationId: memory.fixtures.conversation.id,
+      deadlineAt: deadlineAt(),
+    };
+    memory.controller.setSnapshot({
+      ...memory.fixtures.initialSnapshot,
+      run: null,
+      runStatusUnavailable: true,
+    });
+    await client.loadConversation(input);
+    const previousObserver = subscribe.mock.calls.at(-1)![1];
+    memory.controller.failNext("subscribe", {
+      code: "validation",
+      message: "Subscription rejected",
+      retryable: false,
+      diagnostic: { reasonCode: "join-rejected" },
+    });
+    await expect(client.loadConversation(input)).resolves.toMatchObject({
+      ok: false,
+      error: { code: "validation" },
+    });
+
+    previousObserver.next({
+      kind: "run.replace",
+      conversationId: input.conversationId,
+      run: null,
+    });
+    expect(client.getSnapshot()).toMatchObject({
+      lifecycle: { status: "subscription-failed" },
+      runStatusUnavailable: true,
+    });
+    await client.dispose({ deadlineAt: deadlineAt() });
+  });
+
+  it("honors a rejected join when run status becomes unavailable during a full load", async () => {
+    const memory = createMemoryChatGateway();
+    const client = createChatClient({ gateway: memory.gateway, cache: false });
+    const input = {
+      conversationId: memory.fixtures.conversation.id,
+      deadlineAt: deadlineAt(),
+    };
+    const snapshot: ChatSnapshot = {
+      ...memory.fixtures.initialSnapshot,
+      run: null,
+    };
+    memory.controller.setSnapshot(snapshot);
+    await client.loadConversation(input);
+
+    const hold = memory.controller.holdNext("loadConversation");
+    memory.controller.failNext("subscribe", {
+      code: "validation",
+      message: "Subscription rejected",
+      retryable: false,
+      diagnostic: { reasonCode: "join-rejected" },
+    });
+    const retry = client.loadConversation(input);
+    await hold.started;
+    memory.controller.emitUpdateToAll({
+      kind: "snapshot.replace",
+      snapshot: { ...snapshot, runStatusUnavailable: true },
+    });
+    hold.release();
+
+    await expect(retry).resolves.toMatchObject({
+      ok: false,
+      error: { code: "validation" },
+    });
+    expect(client.getSnapshot()).toMatchObject({
+      lifecycle: { status: "subscription-failed" },
+      runStatusUnavailable: true,
+    });
+    await client.dispose({ deadlineAt: deadlineAt() });
+  });
+
+  it("honors a history denial when run status becomes unavailable during pagination", async () => {
+    const memory = createMemoryChatGateway();
+    const client = createChatClient({ gateway: memory.gateway, cache: false });
+    const input = {
+      conversationId: memory.fixtures.conversation.id,
+      deadlineAt: deadlineAt(),
+    };
+    const snapshot: ChatSnapshot = {
+      ...memory.fixtures.initialSnapshot,
+      run: null,
+      pageInfo: { hasPreviousPage: true, previousCursor: "older" },
+    };
+    memory.controller.setSnapshot(snapshot);
+    await client.loadConversation(input);
+
+    const page = deferred<GatewayResult<ChatSnapshot>>();
+    vi.spyOn(memory.gateway, "loadConversation").mockReturnValueOnce(
+      page.promise,
+    );
+    const paging = client.loadConversation({
+      ...input,
+      previousCursor: "older",
+    });
+    memory.controller.emitUpdateToAll({
+      kind: "snapshot.replace",
+      snapshot: {
+        ...snapshot,
+        runStatusUnavailable: true,
+        pageInfo: { hasPreviousPage: true, previousCursor: "replacement" },
+      },
+    });
+    page.resolve({
+      ok: false,
+      error: {
+        code: "authorization",
+        message: "Access denied",
+        retryable: false,
+      },
+    });
+
+    await expect(paging).resolves.toMatchObject({
+      ok: false,
+      error: { code: "authorization" },
+    });
+    expect(client.getSnapshot()?.lifecycle?.status).toBe("subscription-failed");
+    await client.dispose({ deadlineAt: deadlineAt() });
+  });
+
+  it("ignores an in-flight status retry after history confirms access was denied", async () => {
+    const memory = createMemoryChatGateway();
+    const client = createChatClient({ gateway: memory.gateway, cache: false });
+    const input = {
+      conversationId: memory.fixtures.conversation.id,
+      deadlineAt: deadlineAt(),
+    };
+    const snapshot: ChatSnapshot = {
+      ...memory.fixtures.initialSnapshot,
+      run: null,
+      pageInfo: { hasPreviousPage: true, previousCursor: "older" },
+    };
+    memory.controller.setSnapshot({ ...snapshot, runStatusUnavailable: true });
+    await client.loadConversation(input);
+    const hold = memory.controller.holdNext("loadConversation");
+    const retry = client.loadConversation(input);
+    await hold.started;
+
+    memory.controller.failNext("loadConversation", {
+      code: "authorization",
+      message: "Access denied",
+      retryable: false,
+      conversationId: input.conversationId,
+    });
+    await expect(
+      client.loadConversation({ ...input, previousCursor: "older" }),
+    ).resolves.toMatchObject({ ok: false, error: { code: "authorization" } });
+
+    memory.controller.setSnapshot(snapshot);
+    hold.release();
+    await expect(retry).resolves.toMatchObject({
+      ok: false,
+      error: { code: "conflict" },
+    });
+    expect(client.getSnapshot()).toMatchObject({
+      lifecycle: { status: "subscription-failed" },
+      runStatusUnavailable: true,
+    });
+    expect(await client.sendText({ ...input, text: "Blocked" })).toMatchObject({
+      ok: false,
+    });
+
+    await expect(client.loadConversation(input)).resolves.toMatchObject({
+      ok: true,
+    });
+    expect(client.getSnapshot()?.runStatusUnavailable).toBeUndefined();
+    await client.dispose({ deadlineAt: deadlineAt() });
+  });
+
   it("ignores a load result superseded by a newer load", async () => {
     const memory = createMemoryChatGateway();
     const client = createChatClient({ gateway: memory.gateway });

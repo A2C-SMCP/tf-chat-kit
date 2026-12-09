@@ -159,6 +159,7 @@ export const defaultChatUiLabels: ChatUiLabels = Object.freeze({
   retry: "Try again",
   retryUpload: "Retry upload",
   runStatusLabel: "Run",
+  runStatusUnavailable: "Conversation run status is unavailable.",
   send: "Send",
   sending: "Sending",
   textSendingUnavailable: "Text sending is unavailable.",

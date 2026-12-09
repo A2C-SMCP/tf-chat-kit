@@ -1161,7 +1161,7 @@ export const mapFailureUpdate = (dto: ChatErrorRecordDto): ChatUpdate => {
 export const mapSnapshot = (
   conversation: Conversation,
   history: HistoryDto,
-  status: StatusDto,
+  status: StatusDto | undefined,
   messageMapper: (dto: MessageDto) => Message = mapMessage,
 ): ChatSnapshot => {
   const timeline = [
@@ -1172,7 +1172,9 @@ export const mapSnapshot = (
   return chatSnapshotSchema.parse({
     conversation,
     timeline,
-    run: mapRun(conversation.id, status),
+    ...(status === undefined
+      ? { run: null, runStatusUnavailable: true }
+      : { run: mapRun(conversation.id, status) }),
     capabilities: TFROBOT_CAPABILITIES,
     pageInfo: {
       hasPreviousPage: Boolean(history.cursor),

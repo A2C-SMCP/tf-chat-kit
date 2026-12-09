@@ -487,6 +487,8 @@ export interface ChatSnapshot {
   readonly conversation: Conversation;
   readonly timeline: readonly TimelineItem[];
   readonly run: Run | null;
+  /** A transient status read failure. A null run here does not establish idleness. */
+  readonly runStatusUnavailable?: true | undefined;
   readonly capabilities: Capabilities;
   readonly pageInfo: TimelinePageInfo;
   readonly pendingInteraction?: AskUserInteractionRequest | undefined;

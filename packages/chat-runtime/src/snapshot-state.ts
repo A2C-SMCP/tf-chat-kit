@@ -43,6 +43,7 @@ export const createSnapshotState = (snapshot: ChatSnapshot): SnapshotState => {
       conversation: cloneImmutable(snapshot.conversation),
       timeline: timeline.items,
       run: cloneImmutable(snapshot.run),
+      ...(snapshot.runStatusUnavailable ? { runStatusUnavailable: true } : {}),
       capabilities: cloneImmutable(snapshot.capabilities),
       pageInfo: cloneImmutable(snapshot.pageInfo),
       ...(snapshot.pendingInteraction === undefined
@@ -167,6 +168,11 @@ export const rebaseSnapshotState = (
         loaded.snapshot.pendingInteraction,
         current.snapshot.pendingInteraction,
       );
+  const runChanged =
+    !deepEqual(current.snapshot.run, baseline.snapshot.run) ||
+    current.snapshot.runStatusUnavailable !==
+      baseline.snapshot.runStatusUnavailable;
+  const runSnapshot = runChanged ? current.snapshot : loaded.snapshot;
   const rebased: SnapshotState = {
     errorSequence: Math.max(
       baseline.errorSequence,
@@ -181,11 +187,10 @@ export const rebaseSnapshotState = (
         current.snapshot.conversation,
       ),
       timeline: timeline.items,
-      run: rebaseValue(
-        baseline.snapshot.run,
-        loaded.snapshot.run,
-        current.snapshot.run,
-      ),
+      run: runSnapshot.run,
+      ...(runSnapshot.runStatusUnavailable
+        ? { runStatusUnavailable: true }
+        : {}),
       capabilities: rebaseValue(
         baseline.snapshot.capabilities,
         loaded.snapshot.capabilities,
@@ -416,9 +421,10 @@ export const applySnapshotUpdate = (
       return applyTransition(state, update);
     case "run.replace": {
       const run = cloneImmutable(update.run);
-      return deepEqual(run, state.snapshot.run)
+      return !state.snapshot.runStatusUnavailable &&
+        deepEqual(run, state.snapshot.run)
         ? state
-        : updateSnapshotState(state, { run });
+        : updateSnapshotState(state, { run, runStatusUnavailable: undefined });
     }
     case "capabilities.replace": {
       const capabilities = cloneImmutable(update.capabilities);

@@ -98,6 +98,8 @@ interface RequestInput<T> {
   readonly schema: z.ZodType<T>;
   /** One request-scoped session shared with a Socket connect/reconnect. */
   readonly session?: TFRobotSession | undefined;
+  /** Coalesces invalidation across reads using the same pinned session. */
+  readonly sessionInvalidations?: Map<number, Promise<void>> | undefined;
   readonly signal?: AbortSignal | undefined;
 }
 
@@ -434,7 +436,10 @@ export class TFRobotHttpClient {
           ),
         });
         if (attempt.skipInvalidation !== true) {
-          const invalidation = this.#invalidateSession(response.status, error);
+          const invalidation =
+            input.sessionInvalidations?.get(response.status) ??
+            this.#invalidateSession(response.status, error);
+          input.sessionInvalidations?.set(response.status, invalidation);
           if (input.session !== undefined && response.status === 401) {
             // A pinned-session caller owns the retry and must wait until the
             // host has invalidated that credential before reacquiring it.

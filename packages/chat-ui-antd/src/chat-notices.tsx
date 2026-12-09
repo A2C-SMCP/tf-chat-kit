@@ -10,7 +10,7 @@ import { getConversationFailure } from "@turingfocus/chat-protocol";
 import type { ChatError } from "@turingfocus/chat-protocol";
 import { ChatDiagnostics, ChatErrorNotice } from "./chat-diagnostics.js";
 import { resolveChatUiLabels } from "./labels.js";
-import type { ChatUiLabelOverrides } from "./types.js";
+import type { ChatUiLabelOverrides, ChatUiLabels } from "./types.js";
 
 export interface ChatNoticeTiming {
   readonly progressDelayMs?: number | undefined;
@@ -65,6 +65,70 @@ function RecoveryNotice({
   );
 }
 
+function RunStatusNotice({
+  conversationId,
+  copy,
+  getDeadlineAt,
+  onRequestAuthentication,
+  onRetryRunStatus,
+}: {
+  conversationId: string;
+  copy: ChatUiLabels;
+  getDeadlineAt: () => number;
+  onRequestAuthentication?: (() => void) | undefined;
+  onRetryRunStatus?: ((conversationId: string) => void) | undefined;
+}) {
+  const client = useChatClient();
+  const [retrying, setRetrying] = useState(false);
+  const [error, setError] = useState<ChatError>();
+  const retry = async () => {
+    setRetrying(true);
+    setError(undefined);
+    try {
+      const result = await client.loadConversation({
+        conversationId,
+        deadlineAt: getDeadlineAt(),
+      });
+      if (!result.ok) setError(result.error);
+    } catch {
+      setError({
+        code: "unknown",
+        message: "Conversation status could not be refreshed",
+        retryable: true,
+      });
+    } finally {
+      setRetrying(false);
+    }
+  };
+  return (
+    <>
+      <Alert
+        type="warning"
+        showIcon
+        message={copy.runStatusUnavailable}
+        action={
+          error?.code === "authentication" && onRequestAuthentication ? (
+            <Button onClick={onRequestAuthentication}>
+              {copy.signInAgain ?? "Sign in again"}
+            </Button>
+          ) : (
+            <Button
+              loading={retrying}
+              onClick={() => {
+                if (onRetryRunStatus) onRetryRunStatus(conversationId);
+                else void retry();
+              }}
+            >
+              {copy.retry}
+            </Button>
+          )
+        }
+      />
+      {error ? <ChatErrorNotice error={error} labels={copy} /> : null}
+    </>
+  );
+}
+
 export function ChatNotices({
   showDiagnostics = false,
   conversationId,
@@ -73,6 +137,7 @@ export function ChatNotices({
   getDeadlineAt,
   onRequestAuthentication,
   onRetry,
+  onRetryRunStatus,
   loading = false,
   error: loadError,
 }: {
@@ -83,6 +148,7 @@ export function ChatNotices({
   getDeadlineAt: () => number;
   onRequestAuthentication?: (() => void) | undefined;
   onRetry?: (() => void) | undefined;
+  onRetryRunStatus?: ((conversationId: string) => void) | undefined;
   loading?: boolean;
   error?: ChatError | undefined;
 }) {
@@ -218,6 +284,16 @@ export function ChatNotices({
     failure !== undefined && (!connectionFailure || showConnection);
   return (
     <div data-chat-notices="true">
+      {snapshot?.runStatusUnavailable && !loading && !loadError && !terminal ? (
+        <RunStatusNotice
+          key={snapshot.conversation.id}
+          conversationId={snapshot.conversation.id}
+          copy={copy}
+          getDeadlineAt={getDeadlineAt}
+          onRequestAuthentication={onRequestAuthentication}
+          onRetryRunStatus={onRetryRunStatus}
+        />
+      ) : null}
       <div
         style={{ display: "flex", alignItems: "center", gap: 8, padding: 4 }}
       >

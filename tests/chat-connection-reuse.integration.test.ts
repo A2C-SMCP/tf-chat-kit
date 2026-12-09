@@ -516,8 +516,21 @@ describe("Front-style switching through real HTTP and Socket.IO", () => {
       acknowledge();
       const response = await history;
       void f.holdJoin("unused");
-      if (phase === "join") f.rejectJoin("2");
-      else f.deny("2");
+      if (phase === "join") {
+        f.rejectJoin("2");
+      } else {
+        // Apply the denial to reconnect rebase, after the initial status
+        // request has been answered and while the initial history is held.
+        await expect
+          .poll(
+            () =>
+              f.requests.filter(
+                (path) => path === "/v1/chat/conversations/2/status",
+              ).length,
+          )
+          .toBe(2);
+        f.deny("2");
+      }
       f.sockets[0]!.disconnect(true);
       await f.targetAuthRequired.promise;
       response.writeHead(403);

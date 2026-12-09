@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import {
   ChatWorkspace,
+  ChatCompactWorkspace,
   ChatComposer,
 } from "../packages/chat-ui-antd/src/index.js";
 import { createChatClient } from "../packages/chat-runtime/src/index.js";
@@ -252,6 +253,182 @@ it("shows authentication immediately, retains independent same-text errors and k
     await f.close();
   }
 });
+
+it.each(["subscribe", "loadConversation"] as const)(
+  "keeps history and handles an unavailable run status followed by rejection from %s",
+  async (operation) => {
+    const memory = createMemoryChatGateway();
+    const subscribe = vi.spyOn(memory.gateway, "subscribe");
+    const load = vi.spyOn(memory.gateway, "loadConversation");
+    const client = createChatClient({ gateway: memory.gateway, cache: false });
+    const snapshot = { ...memory.fixtures.initialSnapshot, run: null };
+    memory.controller.setSnapshot({ ...snapshot, runStatusUnavailable: true });
+    const element = document.createElement("div");
+    document.body.append(element);
+    const root = createRoot(element);
+    const onRequestAuthentication = vi.fn();
+    const findRetry = () =>
+      [...element.querySelectorAll("button")].find(
+        (button) => button.textContent === "Try again",
+      );
+    try {
+      await act(async () =>
+        root.render(
+          createElement(
+            ChatProvider,
+            { client },
+            createElement(ChatWorkspace, {
+              getDeadlineAt: deadlineAt,
+              conversationViewProps: { onRequestAuthentication },
+            }),
+          ),
+        ),
+      );
+      expect(element.querySelector("[data-chat-event-layout]")).not.toBeNull();
+      expect(element.textContent).toContain(
+        "Conversation run status is unavailable.",
+      );
+      expect(element.querySelector("textarea")?.disabled).toBe(true);
+
+      const retry = findRetry();
+      expect(retry).toBeDefined();
+      await act(async () => retry!.click());
+      expect(element.querySelector("[data-chat-event-layout]")).not.toBeNull();
+      expect(findRetry()).toBeDefined();
+      expect(element.querySelector("textarea")?.disabled).toBe(true);
+
+      memory.controller.setSnapshot(snapshot);
+      await act(async () => findRetry()!.click());
+      expect(element.querySelector("[data-chat-event-layout]")).not.toBeNull();
+      expect(findRetry()).toBeUndefined();
+      expect(element.querySelector("textarea")?.disabled).toBe(false);
+
+      await act(async () =>
+        memory.controller.emitUpdateToAll({
+          kind: "snapshot.replace",
+          snapshot: { ...snapshot, runStatusUnavailable: true },
+        }),
+      );
+      const previousObserver = subscribe.mock.calls.at(-1)![1];
+      const readsBeforeDenial = load.mock.calls.length;
+      memory.controller.failNext(operation, {
+        code: "authentication",
+        message: "Authentication required",
+        retryable: false,
+      });
+      await act(async () => findRetry()!.click());
+      if (operation === "subscribe") {
+        expect(load.mock.calls).toHaveLength(readsBeforeDenial);
+      }
+      await act(async () =>
+        previousObserver.next({
+          kind: "run.replace",
+          conversationId: snapshot.conversation.id,
+          run: null,
+        }),
+      );
+      expect(client.getSnapshot()?.lifecycle?.status).toBe("auth-required");
+      expect(client.getSnapshot()?.runStatusUnavailable).toBe(true);
+      expect(element.querySelector("textarea")?.disabled).toBe(true);
+      const signIn = [...element.querySelectorAll("button")].find(
+        (button) => button.textContent === "Sign in again",
+      );
+      expect(signIn).toBeDefined();
+      await act(async () => signIn!.click());
+      expect(onRequestAuthentication).toHaveBeenCalledOnce();
+
+      await act(async () => {
+        expect(
+          await client.loadConversation({
+            conversationId: snapshot.conversation.id,
+            deadlineAt: deadlineAt(),
+          }),
+        ).toMatchObject({ ok: true });
+      });
+      expect(element.textContent).not.toContain("Authentication required");
+      expect(element.querySelector("textarea")?.disabled).toBe(false);
+    } finally {
+      await act(async () => root.unmount());
+      element.remove();
+      await client.dispose({ deadlineAt: deadlineAt() });
+    }
+  },
+);
+
+it.each(["authentication", "authorization", "not-found"] as const)(
+  "uses compact workspace access handling when a run status retry returns %s",
+  async (code) => {
+    const memory = createMemoryChatGateway();
+    const snapshot = { ...memory.fixtures.initialSnapshot, run: null };
+    memory.controller.setSnapshot({ ...snapshot, runStatusUnavailable: true });
+    const client = createChatClient({ gateway: memory.gateway, cache: false });
+    const onAccessDenied = vi.fn();
+    const onRequestAuthentication = vi.fn();
+    const element = document.createElement("div");
+    document.body.append(element);
+    const root = createRoot(element);
+    try {
+      await act(async () =>
+        root.render(
+          createElement(
+            ChatProvider,
+            { client },
+            createElement(ChatCompactWorkspace, {
+              getDeadlineAt: deadlineAt,
+              locale: "en-US",
+              restoredDraft: {
+                conversationId: snapshot.conversation.id,
+                text: "",
+              },
+              onAccessDenied,
+              onRequestAuthentication,
+            }),
+          ),
+        ),
+      );
+      expect(element.querySelector("[data-chat-event-layout]")).not.toBeNull();
+      expect(onAccessDenied).not.toHaveBeenCalled();
+
+      vi.spyOn(client, "loadConversation").mockResolvedValueOnce({
+        ok: false,
+        error: {
+          code,
+          message: "Access failure",
+          retryable: false,
+        },
+      });
+      const retry = [...element.querySelectorAll("button")].find(
+        (button) => button.textContent === "Try again",
+      );
+      expect(retry).toBeDefined();
+      await act(async () => retry!.click());
+
+      if (code === "authorization") {
+        expect(onAccessDenied).toHaveBeenCalledOnce();
+        expect(element.textContent).toContain("You no longer have access");
+      } else if (code === "not-found") {
+        expect(onAccessDenied).not.toHaveBeenCalled();
+        expect(element.textContent).toContain(
+          "This conversation no longer exists.",
+        );
+      } else {
+        expect(onAccessDenied).not.toHaveBeenCalled();
+        expect(element.textContent).toContain("Your session has expired.");
+        const signIn = [...element.querySelectorAll("button")].find(
+          (button) => button.textContent === "Sign in again",
+        );
+        expect(signIn).toBeDefined();
+        await act(async () => signIn!.click());
+        expect(onRequestAuthentication).toHaveBeenCalledOnce();
+      }
+      expect(element.querySelector("[data-chat-event-layout]")).toBeNull();
+    } finally {
+      await act(async () => root.unmount());
+      element.remove();
+      await client.dispose({ deadlineAt: deadlineAt() });
+    }
+  },
+);
 
 it.each([false, true])(
   "retries the failed Workspace selection through its controller (existing selection: %s)",

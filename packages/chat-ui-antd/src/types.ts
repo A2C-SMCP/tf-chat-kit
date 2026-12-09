@@ -209,6 +209,7 @@ export interface ChatUiLabels {
   readonly retry: ReactNode;
   readonly retryUpload: string;
   readonly runStatusLabel: ReactNode;
+  readonly runStatusUnavailable?: ReactNode | undefined;
   readonly send: ReactNode;
   readonly sending: ReactNode;
   readonly textSendingUnavailable: string;

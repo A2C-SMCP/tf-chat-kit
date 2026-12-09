@@ -764,6 +764,7 @@ export const chatSnapshotParser: z.ZodType<ChatSnapshot> = z
     conversation: conversationParser,
     timeline: z.array(timelineItemParser),
     run: runParser.nullable(),
+    runStatusUnavailable: z.literal(true).optional(),
     capabilities: capabilitiesParser,
     pageInfo: timelinePageInfoParser,
     pendingInteraction: askUserInteractionRequestParser.optional(),

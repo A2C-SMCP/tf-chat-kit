@@ -140,6 +140,14 @@ const outgoingFailureStatus = (error: ChatError): "failed" | "unknown" => {
     : "failed";
 };
 
+const hasNoActiveRun = (snapshot: ChatSnapshot): boolean =>
+  !snapshot.runStatusUnavailable && snapshot.run === null;
+
+const isConversationAccessFailure = (error: ChatError): boolean =>
+  error.code === "authentication" ||
+  error.code === "authorization" ||
+  error.code === "not-found";
+
 const runtimeFailure = <T>(
   code: ChatError["code"],
   message: string,
@@ -1370,6 +1378,30 @@ export class ChatClient {
       );
     }
 
+    const refreshesUnknownStatus =
+      baseline?.snapshot.runStatusUnavailable === true &&
+      baseline.snapshot.conversation.id === input.conversationId;
+    const subscriptionRejected =
+      !subscribed.ok &&
+      (isConversationAccessFailure(subscribed.error) ||
+        subscribed.error.diagnostic?.reasonCode === "join-rejected");
+    const activeAtPreflight = this.#snapshotStore.state;
+    if (
+      activeAtPreflight?.snapshot.conversation.id === input.conversationId &&
+      activeAtPreflight.snapshot.capabilities.liveUpdates &&
+      (refreshesUnknownStatus ||
+        activeAtPreflight.snapshot.runStatusUnavailable) &&
+      subscriptionRejected
+    ) {
+      this.#clearPendingLoad(requestId);
+      await this.#terminateRejectedRunStatus(
+        activeAtPreflight,
+        subscribed.error,
+        input,
+      );
+      return subscribed;
+    }
+
     let loaded = await this.#observeOperation(
       "loadConversation",
       input.conversationId,
@@ -1377,6 +1409,35 @@ export class ChatClient {
     );
     if (loaded.ok && loaded.value.conversation.id === input.conversationId) {
       loaded = await this.#bridgeCachedHistory(input, loaded.value, requestId);
+    }
+    const accessResults =
+      loaded.ok && !loaded.value.capabilities.liveUpdates
+        ? [loaded]
+        : [loaded, subscribed];
+    const accessFailure = accessResults.find(
+      (result): result is { readonly ok: false; readonly error: ChatError } =>
+        !result.ok && isConversationAccessFailure(result.error),
+    );
+    const rejectedStatus =
+      accessFailure ??
+      (subscriptionRejected &&
+      (!loaded.ok || loaded.value.capabilities.liveUpdates)
+        ? subscribed
+        : undefined);
+    const active = this.#snapshotStore.state;
+    if (
+      rejectedStatus &&
+      !this.#disposed &&
+      requestId === this.#loadRequestId &&
+      active?.snapshot.conversation.id === input.conversationId &&
+      (refreshesUnknownStatus || active.snapshot.runStatusUnavailable)
+    ) {
+      this.#clearPendingLoad(requestId);
+      await Promise.all([
+        this.#terminateRejectedRunStatus(active, rejectedStatus.error, input),
+        this.#discardGatewaySubscription(subscribed, input),
+      ]);
+      return rejectedStatus;
     }
     if (!loaded.ok) {
       this.#clearPendingLoad(requestId);
@@ -1388,15 +1449,9 @@ export class ChatClient {
           input.conversationId,
         );
       }
-      // A failed subscription usually consumes the shared deadline, so the
-      // follow-up snapshot request fails with a deadline the subscription
-      // already spent. Report the earlier, causal failure instead of letting
-      // it masquerade as a slow snapshot request.
-      // A failed subscription usually consumes the shared deadline, so the
-      // follow-up snapshot request fails with a deadline the subscription
-      // already spent. Report the earlier, causal failure instead of letting
-      // it masquerade as a slow snapshot request.
-      return subscribed.ok ? loaded : subscribed;
+      // Preserve explicit access failures. Otherwise a failed subscription
+      // may have spent the shared deadline and caused the later read to time out.
+      return accessFailure ?? (subscribed.ok ? loaded : subscribed);
     }
     if (this.#disposed || requestId !== this.#loadRequestId) {
       this.#clearPendingLoad(requestId);
@@ -1457,7 +1512,7 @@ export class ChatClient {
             loaded.value,
             cached?.snapshot,
             (this.#pendingSends.get(input.conversationId) ?? 0) === 0 &&
-              loaded.value.run === null,
+              hasNoActiveRun(loaded.value),
           );
     const retained =
       baseline?.snapshot.conversation.id === input.conversationId
@@ -1467,7 +1522,7 @@ export class ChatClient {
               loadedWithHistory.timeline,
               baseline.timeline.items,
               (this.#pendingSends.get(input.conversationId) ?? 0) === 0 &&
-                loaded.value.run === null,
+                hasNoActiveRun(loaded.value),
             ),
           }
         : loadedWithHistory;
@@ -1533,7 +1588,9 @@ export class ChatClient {
         input.conversationId,
       );
     input = parsed.data;
-    const state = this.#activeState(input.conversationId);
+    const state = this.#activeState(input.conversationId, {
+      requiresRunStatus: true,
+    });
     if (!state.ok) return state;
     if (!isGatewayOperationSupported(state.value.capabilities, "sendText")) {
       return runtimeFailure(
@@ -1578,7 +1635,9 @@ export class ChatClient {
       });
     }
 
-    const state = this.#activeState(command.conversationId);
+    const state = this.#activeState(command.conversationId, {
+      requiresRunStatus: true,
+    });
     if (!state.ok) return state;
     if (
       !isGatewayOperationSupported(
@@ -1762,7 +1821,9 @@ export class ChatClient {
   async interrupt(
     input: InterruptRunInput,
   ): Promise<GatewayResult<InterruptRunSuccess>> {
-    const state = this.#activeState(input.conversationId);
+    const state = this.#activeState(input.conversationId, {
+      requiresRunStatus: true,
+    });
     if (!state.ok) return state;
     const run = state.value.run;
     if (input.runId !== undefined && input.runId !== run?.id) {
@@ -1926,6 +1987,47 @@ export class ChatClient {
     return { ok: true, value: current };
   }
 
+  #terminateRejectedRunStatus(
+    active: SnapshotState,
+    error: ChatError,
+    input: LoadConversationInput,
+  ): Promise<void> {
+    // Older subscription updates cannot restore access after a fresh
+    // load has explicitly denied it.
+    const oldSubscription = this.#gatewaySubscription;
+    this.#gatewaySubscription = undefined;
+    if (this.#pendingLoadConversationId === input.conversationId)
+      this.cancelPendingConversationLoad();
+    const generation = ++this.#generation;
+    this.#historyRequestId += 1;
+    this.#provisionalRecovery = undefined;
+    const authentication = error.code === "authentication";
+    const state = updateSnapshotState(active, {
+      lifecycle: Object.freeze({
+        status: authentication ? "auth-required" : "subscription-failed",
+      }),
+      run: null,
+      runStatusUnavailable: true,
+      pendingInteraction: undefined,
+    });
+    const errorId = `runtime:${generation}:load-access`;
+    this.#commitSnapshot(
+      applySnapshotUpdate(state, {
+        kind: "error.reported",
+        conversationId: input.conversationId,
+        error: error,
+        errorId,
+        source: authentication ? "authentication" : "subscription",
+        scope: { kind: "subscription", id: errorId },
+        generation,
+      }),
+    );
+    return this.#runSubscriptionCleanup(
+      () => oldSubscription?.dispose(input),
+      input.conversationId,
+    );
+  }
+
   async #loadHistory(
     input: LoadConversationInput,
   ): Promise<GatewayResult<ChatSnapshot>> {
@@ -1961,9 +2063,7 @@ export class ChatClient {
       if (
         this.#disposed ||
         generation !== this.#generation ||
-        requestId !== this.#historyRequestId ||
-        this.#snapshotStore.state?.snapshot.pageInfo.previousCursor !==
-          baselineCursor
+        requestId !== this.#historyRequestId
       ) {
         return runtimeFailure(
           "conflict",
@@ -1971,6 +2071,22 @@ export class ChatClient {
           input.conversationId,
         );
       }
+      const current = this.#snapshotStore.state;
+      if (
+        current?.snapshot.conversation.id === input.conversationId &&
+        (active.value.runStatusUnavailable ||
+          current.snapshot.runStatusUnavailable) &&
+        isConversationAccessFailure(loaded.error)
+      ) {
+        await this.#terminateRejectedRunStatus(current, loaded.error, input);
+        return loaded;
+      }
+      if (current?.snapshot.pageInfo.previousCursor !== baselineCursor)
+        return runtimeFailure(
+          "conflict",
+          "History load was superseded",
+          input.conversationId,
+        );
       this.#reportError(loaded.error, generation, "command", true);
       return loaded;
     }
@@ -2027,7 +2143,10 @@ export class ChatClient {
     return { ok: true, value: committed.snapshot };
   }
 
-  #activeState(conversationId: string): GatewayResult<ChatSnapshot> {
+  #activeState(
+    conversationId: string,
+    options?: { readonly requiresRunStatus: true },
+  ): GatewayResult<ChatSnapshot> {
     if (this.#disposed) {
       return runtimeFailure(
         "conflict",
@@ -2062,7 +2181,15 @@ export class ChatClient {
         conversationId,
       );
     }
-    return { ok: true, value: this.#snapshotStore.state.snapshot };
+    const snapshot = this.#snapshotStore.state.snapshot;
+    if (options?.requiresRunStatus && snapshot.runStatusUnavailable) {
+      return runtimeFailure(
+        "conflict",
+        "Conversation run status is unavailable",
+        conversationId,
+      );
+    }
+    return { ok: true, value: snapshot };
   }
 
   #subscribeGateway(
@@ -2279,7 +2406,7 @@ export class ChatClient {
             ),
             unchanged,
             (this.#pendingSends.get(state.snapshot.conversation.id) ?? 0) ===
-              0 && state.snapshot.run === null,
+              0 && hasNoActiveRun(state.snapshot),
           ),
         );
         state = updateSnapshotState(state, { timeline });
@@ -2337,7 +2464,7 @@ export class ChatClient {
                   update.snapshot,
                   state.snapshot,
                   (this.#pendingSends.get(state.snapshot.conversation.id) ??
-                    0) === 0 && update.snapshot.run === null,
+                    0) === 0 && hasNoActiveRun(update.snapshot),
                 ),
               }
             : update;
