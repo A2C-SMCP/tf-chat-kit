@@ -1,5 +1,12 @@
 # @turingfocus/chat-testing
 
+## 0.15.1
+
+### Patch Changes
+
+- Updated dependencies [71de735]
+  - @turingfocus/chat-protocol@0.15.1
+
 ## 0.15.0
 
 ### Patch Changes
