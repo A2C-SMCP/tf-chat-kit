@@ -109,6 +109,7 @@ export const compactChatZhCN: ChatUiLabelOverrides = {
   eventDetailSplitHandleLabel: "调整详情宽度",
   openEventDetail: "查看详情",
   runStatusLabel: "回复状态",
+  runStatusUnavailable: "暂时无法确认会话运行状态。",
   attach: "添加附件",
   removeAttachment: "移除附件",
   pastedTextTitle: "粘贴的文本",

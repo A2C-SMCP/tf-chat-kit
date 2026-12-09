@@ -98,6 +98,8 @@ interface RequestInput<T> {
   readonly schema: z.ZodType<T>;
   /** One request-scoped session shared with a Socket connect/reconnect. */
   readonly session?: TFRobotSession | undefined;
+  /** Coalesces invalidation across reads using the same pinned session. */
+  readonly sessionInvalidations?: Map<number, Promise<void>> | undefined;
   readonly signal?: AbortSignal | undefined;
 }
 
@@ -179,6 +181,7 @@ export class TFRobotHttpClient {
     });
     let context = createContext();
     let result = await this.#request(input, context);
+    let retriedRejectedSession = false;
     if (
       !result.ok &&
       result.error.code === "authentication" &&
@@ -190,19 +193,30 @@ export class TFRobotHttpClient {
       // A rejected credential was just invalidated on the provider, so one
       // retry resolves a fresh session instead of failing the caller with a
       // stale token. A second rejection is returned as-is.
+      retriedRejectedSession = true;
       context = createContext();
       result = await this.#request(input, context, { skipInvalidation: true });
     }
     if (result.ok) return result;
+    const status = context.value.httpStatus;
+    const unconfirmedAuthenticationRetry =
+      retriedRejectedSession &&
+      status !== 401 &&
+      status !== 403 &&
+      status !== 404 &&
+      result.error.code !== "authentication" &&
+      result.error.code !== "authorization" &&
+      result.error.code !== "not-found";
     const rawError: ChatError = {
       ...result.error,
       diagnostic: {
         ...result.error.diagnostic,
         ...context.value,
         elapsedMs: Math.max(0, this.#now() - start),
-        reasonCode:
-          result.error.code === "timeout"
-            ? "deadline-exceeded"
+        reasonCode: unconfirmedAuthenticationRetry
+          ? "authentication-retry-unconfirmed"
+          : result.error.code === "timeout"
+            ? (context.value.reasonCode ?? "deadline-exceeded")
             : context.value.httpStatus !== undefined &&
                 context.value.httpStatus >= 400
               ? `http-${context.value.httpStatus}`
@@ -434,7 +448,10 @@ export class TFRobotHttpClient {
           ),
         });
         if (attempt.skipInvalidation !== true) {
-          const invalidation = this.#invalidateSession(response.status, error);
+          const invalidation =
+            input.sessionInvalidations?.get(response.status) ??
+            this.#invalidateSession(response.status, error);
+          input.sessionInvalidations?.set(response.status, invalidation);
           if (input.session !== undefined && response.status === 401) {
             // A pinned-session caller owns the retry and must wait until the
             // host has invalidated that credential before reacquiring it.
@@ -447,6 +464,10 @@ export class TFRobotHttpClient {
               invalidated.kind === "deadline" ||
               invalidated.kind === "aborted"
             ) {
+              context.value = {
+                ...context.value,
+                reasonCode: "session-invalidation-timeout",
+              };
               return this.#interruptedResult(errorConversationId);
             }
           }

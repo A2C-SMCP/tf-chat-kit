@@ -487,6 +487,8 @@ export interface ChatSnapshot {
   readonly conversation: Conversation;
   readonly timeline: readonly TimelineItem[];
   readonly run: Run | null;
+  /** A transient status read failure. A null run here does not establish idleness. */
+  readonly runStatusUnavailable?: true | undefined;
   readonly capabilities: Capabilities;
   readonly pageInfo: TimelinePageInfo;
   readonly pendingInteraction?: AskUserInteractionRequest | undefined;
@@ -538,6 +540,8 @@ export type ChatUpdate =
       readonly kind: "run.replace";
       readonly conversationId: ConversationId;
       readonly run: Run | null;
+      /** The replacement could not establish whether a run is active. */
+      readonly runStatusUnavailable?: true | undefined;
     }
   | {
       readonly kind: "capabilities.replace";

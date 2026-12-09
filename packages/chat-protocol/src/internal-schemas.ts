@@ -764,6 +764,7 @@ export const chatSnapshotParser: z.ZodType<ChatSnapshot> = z
     conversation: conversationParser,
     timeline: z.array(timelineItemParser),
     run: runParser.nullable(),
+    runStatusUnavailable: z.literal(true).optional(),
     capabilities: capabilitiesParser,
     pageInfo: timelinePageInfoParser,
     pendingInteraction: askUserInteractionRequestParser.optional(),
@@ -947,6 +948,7 @@ export const chatUpdateParser: z.ZodType<ChatUpdate> = z
       kind: z.literal("run.replace"),
       conversationId: idParser,
       run: runParser.nullable(),
+      runStatusUnavailable: z.literal(true).optional(),
     }),
     z.object({
       kind: z.literal("capabilities.replace"),

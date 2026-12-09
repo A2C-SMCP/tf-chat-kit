@@ -5,7 +5,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { createTFRobotChatGateway } from "../packages/chat-gateway-tfrobot/src/index.js";
 import type { ChatUpdate } from "../packages/chat-protocol/src/index.js";
-import { createChatClient } from "../packages/chat-runtime/src/index.js";
+import {
+  createChatClient,
+  createConversationWorkspaceController,
+} from "../packages/chat-runtime/src/index.js";
 
 const deadlineAt = (): number => Date.now() + 5_000;
 
@@ -109,31 +112,459 @@ describe("TFRobot Gateway real Socket.IO lifecycle", () => {
     }
   });
 
-  it.each([401, 403, 200])(
-    "retries current-server subscription preflight once after a 401 (second status %i)",
-    async (secondStatus) => {
-      const requestTokens: Array<string | undefined> = [];
-      const handshakeTokens: unknown[] = [];
+  it.each([
+    { statusHttp: 500, historyHttp: 200, errorCode: undefined },
+    {
+      statusHttp: 500,
+      historyHttp: 200,
+      holdStatus: true,
+      errorCode: undefined,
+    },
+    { statusHttp: 500, historyHttp: 500, errorCode: "server" },
+    { statusHttp: 401, historyHttp: 200, holdRefreshedStatusBody: true },
+    { statusHttp: 401, historyHttp: 200, errorCode: "authentication" },
+    {
+      statusHttp: 401,
+      historyHttp: 200,
+      holdUnauthorizedStatusBody: true,
+      errorCode: "authentication",
+    },
+    { statusHttp: 403, historyHttp: 200, errorCode: "authorization" },
+    { statusHttp: 403, historyHttp: 500, errorCode: "authorization" },
+    {
+      preflightStatusHttp: 500,
+      statusHttp: 403,
+      historyHttp: 500,
+      errorCode: "authorization",
+    },
+    {
+      preflightStatusHttp: 500,
+      statusHttp: 403,
+      historyHttp: 200,
+      holdFullHistory: true,
+      errorCode: "authorization",
+    },
+    { statusHttp: 404, historyHttp: 200, errorCode: "not-found" },
+    { statusHttp: 500, historyHttp: 403, errorCode: "authorization" },
+    {
+      holdPreflightStatus: true,
+      statusHttp: 200,
+      historyHttp: 403,
+      errorCode: "authorization",
+    },
+  ])(
+    "opens existing history and preserves access failures ($statusHttp, $historyHttp, held status $holdStatus)",
+    async ({
+      preflightStatusHttp,
+      statusHttp,
+      historyHttp,
+      holdFullHistory,
+      holdStatus,
+      holdPreflightStatus,
+      holdRefreshedStatusBody,
+      holdUnauthorizedStatusBody,
+      errorCode,
+    }) => {
       let statusRequests = 0;
-      let token = "rejected-session";
+      let runStatus = statusHttp;
+      let statusHeld = holdStatus;
+      let missedMessage = false;
+      let recoveryStatusClosed = false;
+      let denyRecoveryWithHeldBody = false;
+      let fetchedSecondRecoveryPageWhileStatusHeld = false;
+      let messagesStatus = historyHttp;
+      let joins = 0;
+      let sentMessages = 0;
+      let currentSocket: Socket | undefined;
+      const preflightTokens: Array<string | undefined> = [];
       const httpServer = createServer((request, response) => {
-        requestTokens.push(request.headers.authorization);
-        const isStatus = request.url?.endsWith("/status");
-        const status = isStatus
-          ? ++statusRequests === 1
-            ? 401
-            : secondStatus
-          : 200;
+        const url = new URL(request.url ?? "/", "http://localhost");
+        let status = 200;
+        let data: unknown;
+        if (url.pathname === "/v1/chat/conversations/42/status") {
+          statusRequests++;
+          if (holdUnauthorizedStatusBody) {
+            response.writeHead(401, { "Content-Type": "application/json" });
+            response.flushHeaders();
+            return;
+          }
+          if (
+            denyRecoveryWithHeldBody ||
+            (holdRefreshedStatusBody && statusRequests > 1)
+          ) {
+            response.writeHead(denyRecoveryWithHeldBody ? 403 : 200, {
+              "Content-Type": "application/json",
+            });
+            response.flushHeaders();
+            return;
+          }
+          if ((statusRequests === 1 && holdPreflightStatus) || statusHeld) {
+            if (missedMessage)
+              response.once("close", () => {
+                recoveryStatusClosed = true;
+              });
+            return;
+          }
+          status =
+            statusRequests === 1
+              ? (preflightStatusHttp ?? runStatus)
+              : runStatus;
+          data = { working: false, taskId: null };
+        } else if (url.pathname === "/v1/chat/conversations/42/messages") {
+          if (request.method === "POST") {
+            sentMessages++;
+            data = { taskId: "run-42" };
+          } else {
+            status = messagesStatus;
+            if (url.searchParams.get("count") === "1") {
+              preflightTokens.push(request.headers.authorization);
+            } else if (holdFullHistory) {
+              return;
+            }
+            const pagedRecovery =
+              statusHeld &&
+              missedMessage &&
+              url.searchParams.get("count") === "-50";
+            const secondRecoveryPage =
+              url.searchParams.get("cursor") === "recovery-next";
+            if (pagedRecovery && secondRecoveryPage)
+              fetchedSecondRecoveryPageWhileStatusHeld = !recoveryStatusClosed;
+            data = {
+              messages: [
+                ...(missedMessage && (!pagedRecovery || secondRecoveryPage)
+                  ? [
+                      {
+                        msgId: "missed-while-offline",
+                        conversationId: 42,
+                        role: "assistant",
+                        msgType: "text",
+                        content: "Recovered without status",
+                        createTimestamp: 2000,
+                      },
+                    ]
+                  : []),
+                ...(!pagedRecovery || secondRecoveryPage
+                  ? [
+                      {
+                        msgId: "retained-message",
+                        conversationId: 42,
+                        role: "assistant",
+                        msgType: "text",
+                        content: "Previously saved history",
+                        createTimestamp: 1000,
+                      },
+                    ]
+                  : []),
+              ],
+              events: [],
+              cursor:
+                pagedRecovery && !secondRecoveryPage
+                  ? "recovery-next"
+                  : url.searchParams.get("count") === "1" ||
+                      url.searchParams.has("cursor")
+                    ? null
+                    : "older",
+            };
+          }
+        } else if (url.pathname === "/v1/chat/conversations") {
+          data = {
+            conversations: [{ conversationId: 42, title: "Existing" }],
+            cursor: null,
+          };
+        } else {
+          status = 404;
+        }
         response.writeHead(status, { "Content-Type": "application/json" });
         response.end(
           JSON.stringify({
             code: status,
-            message: status === 200 ? "Success" : "Authentication failed",
-            data: isStatus
-              ? { working: false, taskId: null }
-              : { messages: [], events: [] },
+            message: status === 200 ? "Success" : url.pathname,
+            data,
           }),
         );
+      });
+      const io = new SocketIoServer(httpServer, { transports: ["websocket"] });
+      const handshakeTokens: unknown[] = [];
+      io.of("/chat").on("connection", (socket) => {
+        currentSocket = socket;
+        handshakeTokens.push(socket.handshake.auth["token"]);
+        socket.on("join_conversation", (_payload, acknowledge) => {
+          joins++;
+          acknowledge();
+        });
+      });
+      await new Promise<void>((resolve) =>
+        httpServer.listen(0, "127.0.0.1", resolve),
+      );
+      const address = httpServer.address();
+      if (!address || typeof address === "string")
+        throw new Error("Missing TCP port");
+      const origin = `http://127.0.0.1:${address.port}`;
+      const gateway = createTFRobotChatGateway({
+        baseUrl: origin,
+        socketNamespaceUrl: `${origin}/chat`,
+        serverProfile: { kind: "current-server" },
+        messageCreatorProvider: () => ({ name: "Fixture", uid: "fixture" }),
+        sessionProvider: {
+          getSession: () => ({ kind: "bearer", token: "fixture" }),
+        },
+      });
+      const client = createChatClient({ gateway });
+      const workspace = createConversationWorkspaceController({
+        client,
+        getDeadlineAt: deadlineAt,
+      });
+      cleanups.push(async () => {
+        workspace.dispose();
+        await client.dispose({ deadlineAt: deadlineAt() });
+        httpServer.closeAllConnections();
+        await new Promise<void>((resolve) => io.close(() => resolve()));
+      });
+
+      const loadInput = () => ({
+        conversationId: "42",
+        deadlineAt: deadlineAt(),
+      });
+      if (holdRefreshedStatusBody) {
+        expect(await gateway.loadConversation(loadInput())).toMatchObject({
+          ok: false,
+          error: {
+            code: "authentication",
+            diagnostic: {
+              reasonCode: "authentication-retry-unconfirmed",
+              httpStatus: 200,
+            },
+          },
+        });
+        expect(statusRequests).toBe(2);
+        return;
+      }
+      await workspace.start();
+      if (errorCode !== undefined) {
+        expect(workspace.getSnapshot()).toMatchObject({
+          selectionStatus: "error",
+          selectionError: { code: errorCode },
+        });
+        expect(client.getSnapshot()).toBeNull();
+        expect(joins).toBe(holdFullHistory ? 1 : 0);
+        expect(await gateway.loadConversation(loadInput())).toMatchObject({
+          ok: false,
+          error: { code: errorCode },
+        });
+        if (statusHttp === 500 && historyHttp === 500) {
+          messagesStatus = 200;
+          expect(await workspace.selectConversation("42")).toMatchObject({
+            ok: true,
+            value: { runStatusUnavailable: true },
+          });
+        }
+        return;
+      }
+
+      expect(workspace.getSnapshot()).toMatchObject({
+        selectedConversationId: "42",
+        selectionStatus: "ready",
+      });
+      expect(joins).toBe(1);
+      expect(preflightTokens).toEqual(["Bearer fixture"]);
+      expect(handshakeTokens).toEqual(["fixture"]);
+      expect(client.getSnapshot()).toMatchObject({
+        run: null,
+        runStatusUnavailable: true,
+        timeline: [{ content: { text: "Previously saved history" } }],
+      });
+      expect(await gateway.loadConversation(loadInput())).toMatchObject({
+        ok: true,
+        value: { runStatusUnavailable: true },
+      });
+
+      const send = { ...loadInput(), text: "Follow up" };
+      expect(await client.sendText(send)).toMatchObject({
+        ok: false,
+        error: { code: "conflict" },
+      });
+      expect(await client.interrupt(loadInput())).toMatchObject({
+        ok: false,
+        error: { code: "conflict" },
+      });
+      expect(sentMessages).toBe(0);
+
+      statusHeld = false;
+      runStatus = 200;
+      expect(await client.loadConversation(loadInput())).toMatchObject({
+        ok: true,
+      });
+      expect(client.getSnapshot()?.runStatusUnavailable).toBeUndefined();
+      expect(client.getSnapshot()?.run).toBeNull();
+      expect(await client.sendText(send)).toMatchObject({ ok: true });
+      expect(sentMessages).toBe(1);
+
+      missedMessage = true;
+      runStatus = 500;
+      statusHeld = holdStatus;
+      currentSocket!.conn.close();
+      await vi.waitFor(
+        () => {
+          expect(client.getSnapshot()).toMatchObject({
+            lifecycle: {
+              status: "degraded",
+              recovery: {
+                complete: false,
+                assurance: "best-effort",
+                source: "rest-rebase",
+              },
+            },
+            runStatusUnavailable: true,
+            timeline: expect.arrayContaining([
+              expect.objectContaining({
+                content: expect.objectContaining({
+                  text: "Recovered without status",
+                }),
+              }),
+            ]),
+          });
+        },
+        { timeout: 3000 },
+      );
+      expect(await client.sendText(send)).toMatchObject({ ok: false });
+      expect(sentMessages).toBe(1);
+      if (holdStatus)
+        expect(fetchedSecondRecoveryPageWhileStatusHeld).toBe(true);
+
+      statusHeld = false;
+      // Loading an older page after status recovers must not swallow the
+      // authoritative idle status that Runtime will receive on reconnect.
+      runStatus = 500;
+      expect(await client.loadConversation(loadInput())).toMatchObject({
+        ok: true,
+        value: { runStatusUnavailable: true },
+      });
+      runStatus = 200;
+      expect(
+        await client.loadConversation({
+          ...loadInput(),
+          previousCursor: "older",
+        }),
+      ).toMatchObject({
+        ok: true,
+        value: { runStatusUnavailable: true },
+      });
+      // An independent Gateway read can see idle while the active client
+      // still has an unavailable status (for example, a discarded load).
+      expect(await gateway.loadConversation(loadInput())).toMatchObject({
+        ok: true,
+        value: { run: null },
+      });
+      expect(client.getSnapshot()?.runStatusUnavailable).toBe(true);
+      currentSocket!.conn.close();
+      await vi.waitFor(
+        () => {
+          expect(client.getSnapshot()?.lifecycle).toMatchObject({
+            status: "degraded",
+            reconnectAttempt: 1,
+          });
+        },
+        { timeout: 3000 },
+      );
+      expect(client.getSnapshot()?.runStatusUnavailable).toBeUndefined();
+
+      if (holdStatus) {
+        runStatus = 500;
+        await client.loadConversation(loadInput());
+        expect(client.getSnapshot()?.runStatusUnavailable).toBe(true);
+        denyRecoveryWithHeldBody = true;
+        expect(await gateway.loadConversation(loadInput())).toMatchObject({
+          ok: false,
+          error: { code: "authorization", diagnostic: { httpStatus: 403 } },
+        });
+        expect(await client.loadConversation(loadInput())).toMatchObject({
+          ok: false,
+          error: { code: "authorization" },
+        });
+        expect(client.getSnapshot()?.lifecycle?.status).toBe(
+          "subscription-failed",
+        );
+
+        denyRecoveryWithHeldBody = false;
+        runStatus = 200;
+        expect(await client.loadConversation(loadInput())).toMatchObject({
+          ok: true,
+        });
+        denyRecoveryWithHeldBody = true;
+        messagesStatus = 500;
+        currentSocket!.conn.close();
+        await vi.waitFor(
+          () => {
+            expect(client.getSnapshot()?.lifecycle?.status).toBe(
+              "auth-required",
+            );
+          },
+          { timeout: 3000 },
+        );
+        return;
+      }
+
+      runStatus = 500;
+      await client.loadConversation(loadInput());
+      expect(client.getSnapshot()?.runStatusUnavailable).toBe(true);
+      runStatus = 403;
+      expect(
+        await client.loadConversation({
+          ...loadInput(),
+          previousCursor: "older",
+        }),
+      ).toMatchObject({ ok: false, error: { code: "authorization" } });
+      expect(client.getSnapshot()).toMatchObject({
+        lifecycle: { status: "subscription-failed" },
+        runStatusUnavailable: true,
+      });
+    },
+    16_000,
+  );
+
+  it.each([401, 403, 200, 500, "hang"] as const)(
+    "retries current-server subscription preflight once after a 401 (second status %s)",
+    async (secondStatus) => {
+      const statusTokens: Array<string | undefined> = [];
+      const historyTokens: Array<string | undefined> = [];
+      const handshakeTokens: unknown[] = [];
+      let statusRequests = 0;
+      let token = "rejected-session";
+      const rejectedReplies: Array<() => void> = [];
+      const httpServer = createServer((request, response) => {
+        const isStatus = request.url?.endsWith("/status");
+        (isStatus ? statusTokens : historyTokens).push(
+          request.headers.authorization,
+        );
+        const rejectsInitialSession =
+          request.headers.authorization === "Bearer rejected-session";
+        if (isStatus) statusRequests++;
+        const status = rejectsInitialSession
+          ? 401
+          : isStatus
+            ? secondStatus
+            : 200;
+        const sendResponse = () => {
+          if (status === "hang") return;
+          response.writeHead(status, { "Content-Type": "application/json" });
+          response.end(
+            JSON.stringify({
+              code: status,
+              message: status === 200 ? "Success" : "Authentication failed",
+              data: isStatus
+                ? { working: false, taskId: null }
+                : { messages: [], events: [] },
+            }),
+          );
+        };
+        if (rejectsInitialSession) {
+          // Deliver both 401 responses before the pinned credential is refreshed.
+          rejectedReplies.push(sendResponse);
+          if (rejectedReplies.length === 2)
+            rejectedReplies.forEach((reply) => reply());
+        } else {
+          sendResponse();
+        }
       });
       const socketServer = new SocketIoServer(httpServer, {
         transports: ["websocket"],
@@ -168,6 +599,7 @@ describe("TFRobot Gateway real Socket.IO lifecycle", () => {
       });
       cleanups.push(async () => {
         await gateway.dispose({ deadlineAt: deadlineAt() });
+        httpServer.closeAllConnections();
         await new Promise<void>((resolve) =>
           socketServer.close(() => resolve()),
         );
@@ -181,13 +613,17 @@ describe("TFRobot Gateway real Socket.IO lifecycle", () => {
         { next: (update) => updates.push(update) },
       );
       expect(statusRequests).toBe(2);
-      expect(requestTokens.slice(0, 2)).toEqual([
+      expect(onSessionInvalid).toHaveBeenCalledTimes(
+        secondStatus === 401 || secondStatus === 403 ? 2 : 1,
+      );
+      expect(statusTokens).toEqual([
         "Bearer rejected-session",
         "Bearer refreshed-session",
       ]);
       if (secondStatus === 200) {
         expect(result.ok).toBe(true);
         expect(handshakeTokens).toEqual(["refreshed-session"]);
+        expect(historyTokens.at(-1)).toBe("Bearer refreshed-session");
         expect(updates.at(-1)).toMatchObject({
           kind: "lifecycle.changed",
           lifecycle: { status: "degraded" },
@@ -199,7 +635,7 @@ describe("TFRobot Gateway real Socket.IO lifecycle", () => {
         expect(result).toMatchObject({
           ok: false,
           error: {
-            code: secondStatus === 401 ? "authentication" : "authorization",
+            code: secondStatus === 403 ? "authorization" : "authentication",
           },
         });
         expect(handshakeTokens).toEqual([]);

@@ -247,15 +247,6 @@ const parseJoinAcknowledgement = (
   };
 };
 
-const sameRun = (first: Run | null | undefined, second: Run | null): boolean =>
-  first === second ||
-  (first != null &&
-    second != null &&
-    first.id === second.id &&
-    first.status === second.status &&
-    first.canInterrupt === second.canInterrupt &&
-    first.startedAt === second.startedAt);
-
 export const socketAuthRejectionCode = (
   reason: unknown,
 ): "authentication" | "authorization" | undefined => {
@@ -424,6 +415,7 @@ export interface CurrentServerRestInput extends GatewayRequestOptions {
   readonly conversationId: string;
   readonly limits: ResolvedTFRobotCurrentServerRebaseOptions;
   readonly session: TFRobotSession;
+  readonly retryingAuthentication?: true;
   readonly signal: AbortSignal;
 }
 
@@ -432,6 +424,7 @@ export interface CurrentServerRestSnapshot {
   readonly checkpointReached: boolean;
   readonly exhausted: boolean;
   readonly run: Run | null;
+  readonly runStatusUnavailable?: true;
   readonly updates: readonly ChatUpdate[];
 }
 
@@ -494,7 +487,6 @@ export class TFRobotSocketClient {
   readonly #messageMapper: typeof mapMessageUpdate;
   readonly #reconnectStatusLoader: ReconnectStatusLoader;
   readonly #recoveryCheckpoints = new Map<string, Set<string>>();
-  readonly #runs = new Map<string, Run | null>();
   readonly #subscriptions = new Set<ActiveSubscription>();
   readonly #transports = new TFRobotSocketTransports();
   #subscriptionGeneration = 0;
@@ -659,6 +651,7 @@ export class TFRobotSocketClient {
         !preflight.ok &&
         preflight.error.code === "authentication" &&
         preflight.error.diagnostic?.httpStatus === 401 &&
+        preflight.error.diagnostic?.reasonCode !== "deadline-exceeded" &&
         !this.#disposed &&
         !establishmentAbort.signal.aborted &&
         this.#now() < options.deadlineAt
@@ -674,10 +667,19 @@ export class TFRobotSocketClient {
         if (refreshed.kind === "value") {
           initialSession = refreshed.value;
           this.#transports.isolateAuthentication(authOf(initialSession));
-          preflight = await this.#currentServerRestLoader({
+          const retriedPreflight = await this.#currentServerRestLoader({
             ...preflightInput,
+            retryingAuthentication: true,
             session: initialSession,
           });
+          // An incomplete probe on the refreshed session cannot erase the
+          // observed rejection from the first attempt.
+          if (
+            retriedPreflight.ok ||
+            retriedPreflight.error.code !== "timeout" ||
+            this.#now() >= options.deadlineAt
+          )
+            preflight = retriedPreflight;
         } else if (refreshed.kind === "deadline") {
           preflight = {
             ok: false,
@@ -1091,9 +1093,19 @@ export class TFRobotSocketClient {
       }
       if (!result.ok) {
         const error = sanitizeCredentialError(result.error, credentialValues);
-        if (error.code === "authentication" || error.code === "authorization") {
-          report(error, "authentication");
-          return { kind: "auth-required", code: error.code };
+        const httpStatus = error.diagnostic?.httpStatus;
+        if (
+          error.code === "authentication" ||
+          error.code === "authorization" ||
+          (error.code === "timeout" &&
+            (httpStatus === 401 || httpStatus === 403))
+        ) {
+          const code =
+            error.code === "authorization" || httpStatus === 403
+              ? "authorization"
+              : "authentication";
+          report({ ...error, code }, "authentication");
+          return { kind: "auth-required", code };
         }
         report(error, "recovery");
         return { kind: "failure" };
@@ -1120,17 +1132,18 @@ export class TFRobotSocketClient {
       }
       this.#recoveryCheckpoints.set(conversationId, remembered);
       if (active.runRevision === runRevision) {
-        const previous = this.#runs.get(conversationId);
-        this.#runs.set(conversationId, result.value.run);
-        if (!sameRun(previous, result.value.run)) {
-          next(
-            chatUpdateSchema.parse({
-              kind: "run.replace",
-              conversationId: errorConversationId(),
-              run: result.value.run,
-            }),
-          );
-        }
+        // A REST snapshot read may never be committed by an observer.
+        // Publish the reconciled status so that observers can clear uncertainty.
+        next(
+          chatUpdateSchema.parse({
+            kind: "run.replace",
+            conversationId: errorConversationId(),
+            run: result.value.run,
+            ...(result.value.runStatusUnavailable
+              ? { runStatusUnavailable: true }
+              : {}),
+          }),
+        );
       }
       const reason = result.value.checkpointReached
         ? "rest-rebase-reached-checkpoint"
@@ -1218,13 +1231,16 @@ export class TFRobotSocketClient {
           joinPending = false;
           pendingRealtimeActions.length = 0;
           const rejectionCode = acknowledgement.rejectionCode ?? "validation";
-          const error = this.#error(
-            rejectionCode,
-            acknowledgement.message ??
-              "TFRobot conversation subscription was rejected",
-            false,
-            errorConversationId(),
-          );
+          const error: ChatError = {
+            ...this.#error(
+              rejectionCode,
+              acknowledgement.message ??
+                "TFRobot conversation subscription was rejected",
+              false,
+              errorConversationId(),
+            ),
+            diagnostic: { reasonCode: "join-rejected" },
+          };
           if (settleEstablishment !== undefined) {
             lifecycle("subscription-failed");
             if (
@@ -1594,7 +1610,6 @@ export class TFRobotSocketClient {
             working: parsed.data.state === "working",
             taskId: parsed.data.taskId,
           });
-          this.#runs.set(targetConversationId, run);
           return chatUpdateSchema.parse({
             kind: "run.replace",
             conversationId: targetConversationId,
@@ -2052,24 +2067,17 @@ export class TFRobotSocketClient {
     this.#subscriptions.clear();
     this.#transports.dispose();
     this.#recoveryCheckpoints.clear();
-    this.#runs.clear();
   }
 
   rememberSnapshot(snapshot: ChatSnapshot): void {
     if (this.#disposed) return;
     const conversationId = snapshot.conversation.id;
-    this.#runs.set(conversationId, snapshot.run);
     const checkpoint =
       this.#recoveryCheckpoints.get(conversationId) ?? new Set<string>();
     for (const identity of recoveryIdentitiesOfSnapshot(snapshot)) {
       rememberBoundedSetValue(checkpoint, identity);
     }
     this.#recoveryCheckpoints.set(conversationId, checkpoint);
-  }
-
-  rememberRun(conversationId: string, run: Run | null): void {
-    if (this.#disposed) return;
-    this.#runs.set(conversationId, run);
   }
 
   forgetConversation(conversationId: string): void {
@@ -2088,7 +2096,6 @@ export class TFRobotSocketClient {
       this.#subscriptions.delete(subscription);
     }
     this.#recoveryCheckpoints.delete(conversationId);
-    this.#runs.delete(conversationId);
   }
 
   #cancelEstablishment(): void {
@@ -2165,17 +2172,13 @@ export class TFRobotSocketClient {
         sanitizeCredentialPayload(result.value, credentialValues),
       );
       const run = mapRun(updateConversationId, safeStatus);
-      const previous = this.#runs.get(conversationId);
-      this.#runs.set(conversationId, run);
-      if (!sameRun(previous, run)) {
-        next(
-          chatUpdateSchema.parse({
-            kind: "run.replace",
-            conversationId: updateConversationId,
-            run,
-          }),
-        );
-      }
+      next(
+        chatUpdateSchema.parse({
+          kind: "run.replace",
+          conversationId: updateConversationId,
+          run,
+        }),
+      );
       return "success";
     } catch {
       report(
