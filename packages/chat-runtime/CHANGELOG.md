@@ -1,5 +1,13 @@
 # @turingfocus/chat-runtime
 
+## 0.15.1
+
+### Patch Changes
+
+- 71de735: Keep existing conversation history readable when the TFRobot status endpoint temporarily fails or times out, and recover missed history on reconnect during the outage. Mark the run status as unavailable, pause sending and interrupting until a valid status is observed, and offer a retry in the default conversation view.
+- Updated dependencies [71de735]
+  - @turingfocus/chat-protocol@0.15.1
+
 ## 0.15.0
 
 ### Patch Changes
