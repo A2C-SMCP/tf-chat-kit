@@ -328,14 +328,20 @@ export function ChatCompactWorkspace({
       }
     }
   };
-  const errorText = (value: ChatError) =>
-    zh
-      ? value.code === "authentication"
+  const errorText = (value: ChatError) => {
+    if (value.code === "authentication")
+      return zh
         ? "登录已过期，请重新登录。"
-        : value.code === "authorization"
-          ? "你没有执行此操作的权限。"
-          : "操作未完成，请核对当前状态后重试。"
+        : "Your session has expired. Sign in again.";
+    if (value.code === "not-found")
+      return zh
+        ? "此对话不存在或已删除。"
+        : "This conversation no longer exists.";
+    if (value.code === "authorization" && zh) return "你没有执行此操作的权限。";
+    return zh
+      ? "操作未完成，请核对当前状态后重试。"
       : "The action could not be completed. Check its status before retrying.";
+  };
   const selectedError = workspace.snapshot.selectionError;
   const accessDenied =
     error?.code === "authorization" ||
@@ -716,7 +722,12 @@ export function ChatCompactWorkspace({
                       : labels.loadingTitle
                   }
                 />
-                {selectedError && (
+                {selectedError?.code === "authentication" &&
+                onRequestAuthentication ? (
+                  <Button onClick={onRequestAuthentication}>
+                    {labels.signInAgain ?? "Sign in again"}
+                  </Button>
+                ) : selectedError ? (
                   <Button
                     onClick={() => {
                       const id =
@@ -728,7 +739,7 @@ export function ChatCompactWorkspace({
                   >
                     {labels.retry}
                   </Button>
-                )}
+                ) : null}
               </div>
             ) : (
               <ConversationToolbarContext.Provider value={toolbarTarget}>
@@ -743,6 +754,9 @@ export function ChatCompactWorkspace({
                   labels={labels}
                   getDeadlineAt={getDeadlineAt}
                   onRequestAuthentication={onRequestAuthentication}
+                  onRetryRunStatus={(conversationId) => {
+                    void workspace.selectConversation(conversationId);
+                  }}
                   style={{ flex: 1, minHeight: 0, minWidth: 0 }}
                 />
               </ConversationToolbarContext.Provider>

@@ -80,6 +80,8 @@ export interface ChatConversationViewProps {
   readonly sendShortcut?: ChatComposerSendShortcut | undefined;
   readonly noticeTiming?: ChatNoticeTiming | undefined;
   readonly onRequestAuthentication?: (() => void) | undefined;
+  /** Lets a managed workspace apply its selection error and access handling. */
+  readonly onRetryRunStatus?: ((conversationId: string) => void) | undefined;
   readonly className?: string | undefined;
   readonly defaultEventDetailMode?: ChatEventDetailMode | undefined;
   readonly defaultSelectedEventId?: string | null | undefined;
@@ -123,6 +125,7 @@ interface ChatConversationViewSnapshot {
   readonly lifecycle: ChatSnapshot["lifecycle"];
   readonly pendingInteraction: ChatSnapshot["pendingInteraction"];
   readonly run: ChatSnapshot["run"];
+  readonly runStatusUnavailable: ChatSnapshot["runStatusUnavailable"];
   readonly timeline: ChatSnapshot["timeline"];
   readonly outgoingMessages: ChatSnapshot["outgoingMessages"];
 }
@@ -143,6 +146,7 @@ const selectChatConversationViewSnapshot = (
         lifecycle: snapshot.lifecycle,
         pendingInteraction: snapshot.pendingInteraction,
         run: snapshot.run,
+        runStatusUnavailable: snapshot.runStatusUnavailable,
         timeline: snapshot.timeline,
         outgoingMessages: snapshot.outgoingMessages,
       };
@@ -161,6 +165,7 @@ const equalChatConversationViewSnapshot = (
     left.lifecycle === right.lifecycle &&
     left.pendingInteraction === right.pendingInteraction &&
     left.run === right.run &&
+    left.runStatusUnavailable === right.runStatusUnavailable &&
     left.timeline === right.timeline &&
     left.outgoingMessages === right.outgoingMessages);
 
@@ -210,6 +215,7 @@ export const ChatConversationView = ({
   className,
   noticeTiming,
   onRequestAuthentication,
+  onRetryRunStatus,
   defaultEventDetailMode = "auto",
   defaultEventDetailSplitRatio,
   defaultSelectedEventId = null,
@@ -251,6 +257,8 @@ export const ChatConversationView = ({
       ((snapshot.lifecycle.reconnectAttempt ?? 0) > 0 &&
         snapshot.lifecycle.recovery?.complete !== true));
   const lifecycleOperable = isChatLifecycleOperable(snapshot?.lifecycle);
+  const runCommandsOperable =
+    lifecycleOperable && !snapshot?.runStatusUnavailable;
   const lifecycleDisplayStatus = activeRecoveryUnverified
     ? "recovering"
     : snapshot?.lifecycle?.status;
@@ -265,7 +273,7 @@ export const ChatConversationView = ({
     canAnswerInteraction:
       lifecycleOperable && snapshot?.capabilities.answerInteraction === true,
     canInterrupt:
-      lifecycleOperable && (snapshot?.capabilities.interrupt ?? false),
+      runCommandsOperable && (snapshot?.capabilities.interrupt ?? false),
     client,
     conversationId: snapshot?.conversationId ?? null,
     getDeadlineAt,
@@ -533,6 +541,7 @@ export const ChatConversationView = ({
         liveRestoreScope.current !== request.scope ||
         current?.conversation.id !== request.scope.conversationId ||
         !isChatLifecycleOperable(current?.lifecycle) ||
+        current?.runStatusUnavailable ||
         current?.capabilities.sendText !== true ||
         client.getComposerDraft(current.conversation.id) !== request.draft ||
         !current.timeline.some((entry) => entry === request.item) ||
@@ -573,7 +582,7 @@ export const ChatConversationView = ({
     () => ({
       labels: labelOverrides,
       onRestore:
-        lifecycleOperable && snapshot?.capabilities.sendText === true
+        runCommandsOperable && snapshot?.capabilities.sendText === true
           ? onRestoreFailure
           : undefined,
       focusRequest,
@@ -582,7 +591,7 @@ export const ChatConversationView = ({
     }),
     [
       labelOverrides,
-      lifecycleOperable,
+      runCommandsOperable,
       snapshot?.capabilities.sendText,
       onRestoreFailure,
       focusRequest,
@@ -713,11 +722,14 @@ export const ChatConversationView = ({
           labels={labels}
           getDeadlineAt={getDeadlineAt}
           onRequestAuthentication={onRequestAuthentication}
+          onRetryRunStatus={onRetryRunStatus}
         />
         {debug ? (
           <ChatRunStatus
             key={`${viewResetKey}:${snapshot.run?.id ?? "no-run"}`}
-            canInterrupt={lifecycleOperable && snapshot.capabilities.interrupt}
+            canInterrupt={
+              runCommandsOperable && snapshot.capabilities.interrupt
+            }
             labels={labels}
             onInterrupt={interrupt}
             run={snapshot.run}
@@ -881,7 +893,7 @@ export const ChatConversationView = ({
           getDeadlineAt={getDeadlineAt}
           key={viewResetKey}
           disabled={
-            !lifecycleOperable ||
+            !runCommandsOperable ||
             (!snapshot.capabilities.sendText &&
               !(
                 snapshot.capabilities.sendAttachments === true &&
@@ -911,7 +923,7 @@ export const ChatConversationView = ({
               ? {
                   disabled:
                     !snapshot.capabilities.interrupt ||
-                    !lifecycleOperable ||
+                    !runCommandsOperable ||
                     !snapshot.run.canInterrupt,
                   onInterrupt: interrupt,
                   resetKey: snapshot.run.id,

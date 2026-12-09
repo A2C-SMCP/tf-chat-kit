@@ -268,9 +268,13 @@ serverProfile: {
 },
 ```
 
-Gateway 会用同一次连接/重连取得的短期 session 执行 REST 状态与历史读取：初次订阅只有 REST 预检成功后才能接受空 ACK；401、403、404 和显式拒绝仍然失败关闭。重连空 ACK 后按上限向旧历史分页至 checkpoint，并用 identity 与 revision guard 合并持久化消息、事件和 transition。
+Gateway 用同一次连接或重连取得的短期 session 执行 REST 预检。初次订阅接受空 ACK 前必须成功读取受保护的历史。若状态读取暂时失败，历史仍可打开。此时快照包含 `runStatusUnavailable: true`，即使 `run` 为 `null` 也不能判定会话空闲。Runtime 暂停发送和中断。默认视图提供手动重试，自定义界面可调用 `client.loadConversation()` 重新同步。401、403、404 与显式拒绝继续失败关闭。
 
-成功回补只会发布 `degraded`，其固定语义是 `complete=false`、`assurance=best-effort`、`source=rest-rebase`。Runtime 允许继续发送/中断，Ant Design UI 保留非阻塞警告；`recovering`、`offline`、`auth-required` 仍禁止命令。因为 REST 不包含未持久化的 `chat_error` 等瞬时事件，宿主不得把该状态上报为完整恢复。达到 page/item/deadline 上限同样保持 best-effort，并在 lifecycle reason 中说明边界。
+状态请求有独立的较短截止时间，最多使用 1 秒或当时剩余请求时间的一半，以较短者为准。历史请求使用原有截止时间。状态请求暂时失败或耗尽这段时间时，成功读取的历史可用于打开和回补会话。
+
+重连空 ACK 后，Gateway 按上限向旧历史分页至 checkpoint，用 identity 与 revision guard 合并持久化消息、事件和 transition。回补成功发布 `degraded`（`complete=false`、`assurance=best-effort`、`source=rest-rebase`）。Gateway 同时通过 `run.replace` 发布已确认状态或 `runStatusUnavailable: true`。后一种情况继续暂停发送和中断，直至实时更新或手动重试确认状态。直接订阅 Gateway 的宿主可以幂等地应用同值的 `run.replace`。
+
+REST 无法补回服务端未持久化的瞬时事件。宿主应将回补记录为 best-effort，并用 lifecycle reason 判断回补是否达到页数或条目上限。
 
 这是宿主控制的迁移档位，不负责修复 Server 的 owner/tenant 授权或 producer 隔离。Server 上线访问校验 join ACK 和经过验证的 durable replay cursor/outbox 后，应移除该配置并回到默认 `verified`。
 
