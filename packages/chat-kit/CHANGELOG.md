@@ -1,5 +1,17 @@
 # @turingfocus/chat-kit
 
+## 0.15.2
+
+### Patch Changes
+
+- Updated dependencies [2a42f16]
+  - @turingfocus/chat-gateway-tfrobot@0.15.2
+  - @turingfocus/chat-protocol@0.15.2
+  - @turingfocus/chat-runtime@0.15.2
+  - @turingfocus/chat-react@0.15.2
+  - @turingfocus/chat-ui-antd@0.15.2
+  - @turingfocus/chat-auth@0.15.2
+
 ## 0.15.1
 
 ### Patch Changes
