@@ -45,7 +45,7 @@ import {
 
 import { mapToolPresentation, mapToolAttachments } from "./presentation.js";
 
-import { getTransportTaskId } from "./dto.js";
+import { getTransportTaskId, messageDtoSchema } from "./dto.js";
 import type {
   ChatErrorRecordDto,
   ConversationDto,
@@ -304,7 +304,59 @@ const mapMultipartPart = (value: unknown): MessageContentPart => {
   return unknownMultipartPart(value);
 };
 
+// Only unwrap the user envelope emitted by buildTFRobotOutboundMessage.
+// A leading text/media message may precede the generic files.
+const attachmentParts = (dto: MessageDto): MessageContentPart[] | undefined => {
+  const children = dto.content;
+  if (
+    dto.role !== "user" ||
+    dto["historyPrefix"] !== "" ||
+    !Array.isArray(children) ||
+    children.length < 2 ||
+    children.length > 20
+  )
+    return undefined;
+
+  const parts: MessageContentPart[] = [];
+  for (const [index, child] of children.entries()) {
+    const parsed = messageDtoSchema.safeParse(child);
+    if (!parsed.success) return undefined;
+    const item = parsed.data;
+    if (
+      item.role !== "user" ||
+      String(item.conversationId) !== String(dto.conversationId)
+    )
+      return undefined;
+    const type = item.msgType.toLowerCase();
+    if (
+      type !== "file" &&
+      (index !== 0 ||
+        !["text", "image", "audio", "video", "multipart"].includes(type))
+    )
+      return undefined;
+    const content = mapSingleContent(item);
+    if (content.kind === "multipart") parts.push(...content.parts);
+    else parts.push(content);
+    if (parts.length > 20) return undefined;
+  }
+  return parts;
+};
+
 const mapMessageContent = (dto: MessageDto): MessageContent => {
+  if (dto.msgType.toLowerCase() === "history") {
+    const parts = attachmentParts(dto);
+    if (parts)
+      return {
+        kind: "multipart",
+        parts,
+        summary: "Multipart message",
+        ...optionalRaw({ content: dto.content }),
+      };
+  }
+  return mapSingleContent(dto);
+};
+
+const mapSingleContent = (dto: MessageDto): MessageContent => {
   const type = dto.msgType.toLocaleLowerCase("en-US");
   if (type === "text" && typeof dto.content === "string") {
     return { kind: "text", text: dto.content };

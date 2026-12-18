@@ -4,6 +4,8 @@ import {
   createTFRobotAttachmentUploader,
   type TFRobotSession,
 } from "../packages/chat-gateway-tfrobot/src/index.js";
+import { messageDtoSchema } from "../packages/chat-gateway-tfrobot/src/dto.js";
+import { mapMessage } from "../packages/chat-gateway-tfrobot/src/mapper.js";
 import { buildTFRobotOutboundMessage } from "../packages/chat-gateway-tfrobot/src/outbound-message.js";
 import {
   sendMessageInputSchema,
@@ -337,8 +339,57 @@ describe("attachment message protocol and runtime", () => {
 });
 
 describe("TFRobot attachment adapter", () => {
+  const csvTurn = (count: number, text = "") =>
+    messageDtoSchema.parse(
+      buildTFRobotOutboundMessage(
+        {
+          conversationId: "42",
+          deadlineAt: deadlineAt(),
+          text,
+          attachments: Array.from({ length: count }, (_, i) => ({
+            mimeType: "text/csv",
+            uri: `https://example.org/${i}.csv`,
+          })),
+        },
+        creator,
+        42,
+      ),
+    );
+
+  it("keeps CSV resources in order on echo and history reload", () => {
+    const files = [0, 1, 2].map((i) => ({
+      kind: "file",
+      resource: { uri: `https://example.org/${i}.csv` },
+    }));
+    expect(mapMessage(csvTurn(1)).content).toMatchObject(files[0]!);
+    for (const count of [2, 3]) {
+      const dto = csvTurn(count);
+      for (const turn of [dto, { ...dto, msgId: 123 }]) {
+        expect(mapMessage(turn).content).toMatchObject({
+          kind: "multipart",
+          parts: files.slice(0, count),
+        });
+      }
+    }
+    expect(mapMessage(csvTurn(1, "inspect")).content).toMatchObject({
+      kind: "multipart",
+      parts: [{ kind: "text", text: "inspect" }, files[0]],
+    });
+  });
+
+  it("does not flatten forwarded, nested or oversized histories", () => {
+    const dto = csvTurn(2);
+    for (const turn of [
+      { ...dto, historyPrefix: "Forwarded" },
+      { ...dto, content: [dto, dto] },
+      csvTurn(21),
+    ]) {
+      expect(mapMessage(turn).content.kind).toBe("unknown");
+    }
+  });
+
   it("maps mixed resources into one current-server history turn", () => {
-    expect(
+    const mixed = messageDtoSchema.parse(
       buildTFRobotOutboundMessage(
         {
           conversationId: "42",
@@ -356,7 +407,16 @@ describe("TFRobot attachment adapter", () => {
         creator,
         42,
       ),
-    ).toMatchObject({
+    );
+    expect(mapMessage(mixed).content).toMatchObject({
+      kind: "multipart",
+      parts: [
+        { kind: "text", text: "Inspect" },
+        { kind: "media", resource: { uri: "s3://image" } },
+        { kind: "file", resource: { uri: "s3://sheet" } },
+      ],
+    });
+    expect(mixed).toMatchObject({
       msgType: "history",
       content: [
         {
