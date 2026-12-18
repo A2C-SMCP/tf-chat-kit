@@ -1,5 +1,12 @@
 # @turingfocus/chat-ui-antd
 
+## 0.15.2
+
+### Patch Changes
+
+- @turingfocus/chat-protocol@0.15.2
+- @turingfocus/chat-react@0.15.2
+
 ## 0.15.1
 
 ### Patch Changes

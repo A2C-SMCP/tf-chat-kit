@@ -1,5 +1,12 @@
 # @turingfocus/chat-gateway-tfrobot
 
+## 0.15.2
+
+### Patch Changes
+
+- 2a42f16: Display bundled user files and accompanying text or media in order in one message.
+  - @turingfocus/chat-protocol@0.15.2
+
 ## 0.15.1
 
 ### Patch Changes
